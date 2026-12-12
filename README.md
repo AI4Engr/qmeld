@@ -59,6 +59,10 @@ can trust it:
     git config mergetool.qmeld.trustExitCode true
     git config mergetool.qmeld.cmd 'qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'
 
+If `qmeld.exe` is not allowed, run the package with Python instead: replace
+`qmeld` by `python -m qmeld` (or `py -m qmeld`) everywhere above, for example
+`git config mergetool.qmeld.cmd 'python -m qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'`.
+
 ### As the diff tool
 
     git config diff.tool qmeld
