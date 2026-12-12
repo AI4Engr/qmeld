@@ -3,11 +3,25 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QRegularExpression, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QRect,
+    QRectF,
+    QRegularExpression,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QTextCursor, QTextDocument
-from PySide6.QtWidgets import QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
 from qmeld import theme
+
+
+#: How long a wheel notch takes to scroll into place.
+SCROLL_MS = 120
 
 
 class LineNumberArea(QWidget):
@@ -47,6 +61,63 @@ class DiffEditor(QPlainTextEdit):
         #: for the visible lines, in UTF-16 columns (what Qt uses).
         self.inline_provider = None
 
+        #: Animate mouse wheel scrolling (a text pane scrolls in whole lines,
+        #: so the motion is eased between lines rather than in pixels).
+        self.smooth_scroll = True
+        self._scroll_target: int | None = None
+        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim.setDuration(SCROLL_MS)
+        self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._scroll_anim.valueChanged.connect(self._scroll_step)
+        self._scroll_anim.finished.connect(self._scroll_done)
+        self._animating = False
+        self.verticalScrollBar().valueChanged.connect(self._scrolled_elsewhere)
+
+    # -- smooth wheel scrolling ---------------------------------------------
+
+    def wheelEvent(self, event):
+        mods = event.modifiers()
+        if (
+            not self.smooth_scroll
+            or mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+            or not event.pixelDelta().isNull()  # touchpads already scroll finely
+            or event.angleDelta().y() == 0
+        ):
+            super().wheelEvent(event)
+            return
+        bar = self.verticalScrollBar()
+        lines = -event.angleDelta().y() / 120 * QApplication.wheelScrollLines()
+        base = self._scroll_target if self._scroll_target is not None else bar.value()
+        target = max(bar.minimum(), min(bar.maximum(), round(base + lines)))
+        event.accept()
+        if target == bar.value() and self._scroll_target is None:
+            return
+        self._scroll_target = target
+        self._scroll_anim.stop()
+        self._scroll_anim.setStartValue(float(bar.value()))
+        self._scroll_anim.setEndValue(float(target))
+        self._scroll_anim.start()
+
+    def _scroll_step(self, value) -> None:
+        self._animating = True
+        try:
+            self.verticalScrollBar().setValue(round(value))
+        finally:
+            self._animating = False
+
+    def _scroll_done(self) -> None:
+        self._scroll_target = None
+
+    def _scrolled_elsewhere(self, _value: int) -> None:
+        """Someone else moved the scroll bar (cursor, keys, drag): stop easing."""
+        if not self._animating and self._scroll_anim.state() != QVariantAnimation.State.Stopped:
+            self._scroll_anim.stop()
+            self._scroll_target = None
+
+    def stop_scrolling(self) -> None:
+        self._scroll_anim.stop()
+        self._scroll_target = None
+
     def apply_prefs(self, prefs) -> None:
         """Font and tab width from the preferences (``qmeld.prefs.EditorPrefs``)."""
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -55,6 +126,9 @@ class DiffEditor(QPlainTextEdit):
         if prefs.font_size > 0:
             font.setPointSize(prefs.font_size)
         self.setFont(font)
+        self.smooth_scroll = getattr(prefs, "smooth_scroll", True)
+        if not self.smooth_scroll:
+            self.stop_scrolling()
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * prefs.tab_width)
         self._update_number_width()
         self.viewport().update()
