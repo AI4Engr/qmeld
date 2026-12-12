@@ -31,6 +31,7 @@ change summary in the toolbar.*
 - Name, status and text filters; case-insensitive comparison
 - Copy to the neighbouring folder; delete to the trash
 - Open a file comparison in a tab (Enter)
+- Summary line: files shown, modified, and present in one folder only
 - Filter and comparison options are remembered
 
 ### Git
@@ -44,6 +45,8 @@ change summary in the toolbar.*
 - One header bar with the toolbar, title and window buttons; the menus are
   behind the button at its right end. `QMELD_NATIVE_TITLEBAR=1` switches to
   the system title bar and a menu bar (macOS always uses the system one).
+- File > Compare Files… / Compare Folders…, or drop files or folders on the
+  window
 - Toolbar that follows the current tab; per-pane path and status strip
   (encoding, language, cursor position); light, dark or system colour scheme
 - Preferences for editor font, tab width, colour scheme, easing and the
@@ -159,6 +162,7 @@ Ctrl to copy above/below.
 
 | Keys | Action |
 | --- | --- |
+| Ctrl+O | Compare files… (File menu: folders too) |
 | Ctrl+, | Preferences |
 | Ctrl+W | Close tab |
 | Ctrl+Q | Quit |

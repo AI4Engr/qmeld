@@ -393,18 +393,46 @@ class DirView(QWidget):
             v.update()
         self._set_final_status()
 
+    PANE_NAMES = {2: ("left", "right"), 3: ("left", "middle", "right")}
+
+    def summary_counts(self) -> dict:
+        """Counts of the files shown: total, modified, only in one pane, errors."""
+        counts = {"files": 0, "modified": 0, "errors": 0, "only": [0] * self.num_panes}
+        for r in self.comparison.rows():
+            if r.kind == Node.ERROR:
+                counts["errors"] += 1
+                continue
+            if r.kind != Node.ITEM or r.is_dir:
+                continue
+            counts["files"] += 1
+            present = [e.exists for e in r.entries]
+            if sum(present) == 1:
+                counts["only"][present.index(True)] += 1
+            elif r.state == State.MODIFIED:
+                counts["modified"] += 1
+            elif r.state == State.ERROR:
+                counts["errors"] += 1
+        return counts
+
+    def summary_text(self) -> str:
+        """"127 files · 18 modified · 6 left only"; what the filters let through."""
+        c = self.summary_counts()
+        names = self.PANE_NAMES[self.num_panes]
+        parts = [f"{c['files']} file{'s' if c['files'] != 1 else ''}"]
+        if c["modified"]:
+            parts.append(f"{c['modified']} modified")
+        parts += [f"{n} {names[i]} only" for i, n in enumerate(c["only"]) if n]
+        if c["errors"]:
+            parts.append(f"{c['errors']} error{'s' if c['errors'] != 1 else ''}")
+        return " · ".join(parts)
+
     def _set_final_status(self) -> None:
         cmp = self.comparison
         n_problems = len(cmp.problems)
         if cmp.identical() and not n_problems:
             text = "Folders are identical"
         else:
-            diffs = sum(
-                1
-                for r in cmp.rows()
-                if r.kind == Node.ITEM and not r.is_dir and r.state not in (State.NORMAL, State.NOCHANGE)
-            )
-            text = f"{diffs} file(s) differ"
+            text = self.summary_text()
         if n_problems:
             text += f" — {n_problems} name problem(s)"
         self.status.setText(text)

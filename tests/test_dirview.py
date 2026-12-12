@@ -72,7 +72,7 @@ def test_rows_lined_up_across_panes(qtbot, tmp_path):
 
 def test_status_line(qtbot, tmp_path):
     v = shown(qtbot, make(tmp_path, *TREES))
-    assert v.status.text() == "3 file(s) differ"
+    assert v.status.text() == "4 files · 2 modified · 1 left only"
 
 
 def test_identical_status(qtbot, tmp_path):
@@ -677,3 +677,23 @@ def test_unreadable_entries_report_a_readable_message(qtbot, tmp_path, monkeypat
     list(cmp.scan())
     errors = [n.message for n in cmp.rows() if n.kind == Node.ERROR]
     assert errors == ["f: Permission denied"]
+
+
+def test_summary_counts_follow_the_filters(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *TREES))
+    assert v.summary_text() == "4 files · 2 modified · 1 left only"
+    v.set_status_filter("same", False)  # hide identical files
+    v.scan_now()
+    assert v.summary_text() == "3 files · 2 modified · 1 left only"
+    v.set_status_filter("modified", False)
+    v.scan_now()
+    assert v.summary_text() == "1 file · 1 left only"
+
+
+def test_three_way_summary_names_the_panes(qtbot, tmp_path):
+    v = shown(
+        qtbot,
+        make(tmp_path, {"a.txt": "1", "x.txt": "x"}, {"a.txt": "1", "y.txt": "y"}, {"a.txt": "2"}),
+    )
+    text = v.summary_text()
+    assert text.startswith("3 files") and "1 left only" in text and "1 middle only" in text

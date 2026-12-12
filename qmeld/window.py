@@ -7,7 +7,7 @@ from functools import partial
 
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
 from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
@@ -57,6 +57,7 @@ class CompareWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._on_current_changed)
         self.setCentralWidget(self.tabs)
         self.resize(1200, 800)
+        self.setAcceptDrops(True)
         #: file tab -> (folder view it was opened from, its paths there)
         self._origins: dict[FileDiffView, tuple[DirView, list[str]]] = {}
         #: file tab opened from a version control view -> (that view, its plan)
@@ -111,6 +112,95 @@ class CompareWindow(QMainWindow):
         self._update_titles()
         self._rebuild_menus()
         return index
+
+    # -- opening from inside the window ---------------------------------------
+
+    def open_paths(self, paths: list[str]) -> QWidget | None:
+        """Compare two or three files, or two or three folders, in a new tab.
+
+        One folder and one file compare the file with its namesake in the
+        folder, as on the command line. Returns the new view, or None if the
+        paths cannot be compared (the reason is shown).
+        """
+        paths = [os.path.abspath(p) for p in paths]
+        if not 2 <= len(paths) <= 3:
+            QMessageBox.warning(self, "Cannot compare", "Choose two or three files or folders.")
+            return None
+        missing = [p for p in paths if not os.path.exists(p)]
+        if missing:
+            QMessageBox.warning(self, "Cannot compare", f"{missing[0]} does not exist.")
+            return None
+        dirs = [os.path.isdir(p) for p in paths]
+        if all(dirs):
+            view = DirView(paths)
+            self.add_tab(view)
+            view.refresh()
+            return view
+        if any(dirs):
+            names = {os.path.basename(p) for p, d in zip(paths, dirs) if not d}
+            if len(names) != 1:
+                QMessageBox.warning(
+                    self, "Cannot compare", "A folder can only be compared with a file of the same name."
+                )
+                return None
+            name = names.pop()
+            paths = [os.path.join(p, name) if d else p for p, d in zip(paths, dirs)]
+        return self.open_files(paths)
+
+    def ask_files(self) -> None:
+        paths, _filter = QFileDialog.getOpenFileNames(
+            self, "Compare files (choose two or three)", self._start_dir()
+        )
+        if paths:
+            self.open_paths(paths)
+
+    def ask_folders(self) -> None:
+        paths: list[str] = []
+        for label in ("first", "second"):
+            path = QFileDialog.getExistingDirectory(self, f"Choose the {label} folder", self._start_dir())
+            if not path:
+                return
+            paths.append(path)
+        if (
+            QMessageBox.question(self, "Compare folders", "Add a third folder?")
+            == QMessageBox.StandardButton.Yes
+        ):
+            path = QFileDialog.getExistingDirectory(self, "Choose the third folder", self._start_dir())
+            if path:
+                paths.append(path)
+        self.open_paths(paths)
+
+    def _start_dir(self) -> str:
+        w = self.tabs.currentWidget()
+        if isinstance(w, FileDiffView):
+            for p in w.paths:
+                if p:
+                    return os.path.dirname(p)
+        return settings().value("dialogs/last_dir", "", type=str)
+
+    # -- drag and drop --------------------------------------------------------
+
+    @staticmethod
+    def _dropped_paths(mime) -> list[str]:
+        return [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
+
+    def dragEnterEvent(self, event) -> None:
+        if self._dropped_paths(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        paths = self._dropped_paths(event.mimeData())
+        event.acceptProposedAction()
+        if len(paths) == 1:
+            # One item: ask for the one to compare it with.
+            other = (
+                QFileDialog.getExistingDirectory(self, "Compare with folder", os.path.dirname(paths[0]))
+                if os.path.isdir(paths[0])
+                else QFileDialog.getOpenFileName(self, "Compare with file", os.path.dirname(paths[0]))[0]
+            )
+            paths = [paths[0], other] if other else []
+        if paths:
+            self.open_paths(paths)
 
     def open_files(self, paths: list[str | None], origin: DirView | None = None):
         """Compare files in a new tab, or switch to the tab already showing them."""
@@ -243,6 +333,11 @@ class CompareWindow(QMainWindow):
         self.close_tab_action.triggered.connect(
             lambda: self.close_tab(self.tabs.currentIndex())
         )
+        self.open_files_action = QAction("&Compare Files…", self)
+        self.open_files_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_files_action.triggered.connect(self.ask_files)
+        self.open_folders_action = QAction("Compare &Folders…", self)
+        self.open_folders_action.triggered.connect(self.ask_folders)
         self.preferences_action = QAction("&Preferences…", self)
         self.preferences_action.setShortcut(QKeySequence("Ctrl+,"))
         self.preferences_action.triggered.connect(self.show_preferences)
@@ -252,7 +347,7 @@ class CompareWindow(QMainWindow):
 
         if self.custom_header:
             # No menu bar to carry the shortcuts, so the window owns them.
-            for act in (self.close_tab_action, self.preferences_action, self.quit_action):
+            for act in (self.open_files_action, self.close_tab_action, self.preferences_action, self.quit_action):
                 self.addAction(act)
             self.file_menu = QMenu("&File", self)
             self.edit_menu = QMenu("&Edit", self)
@@ -331,6 +426,9 @@ class CompareWindow(QMainWindow):
         w = self.tabs.currentWidget()
         for menu in (self.file_menu, self.edit_menu, self.changes_menu, self.view_menu):
             menu.clear()
+        self.file_menu.addAction(self.open_files_action)
+        self.file_menu.addAction(self.open_folders_action)
+        self.file_menu.addSeparator()
         if isinstance(w, FileDiffView):
             self._file_menus(w)
         elif isinstance(w, DirView):
