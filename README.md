@@ -30,6 +30,11 @@ change summary in the toolbar.*
   the visible part, the current change outlined, open conflicts in a stronger
   colour. Click a mark to go to that change, drag between marks to scroll;
   hover for its line range.
+- Encodings: UTF-8, byte order marks, the system's own encoding, and a careful
+  guess for GBK/GB18030, Big5, Shift-JIS and Korean files (marked "guessed" in
+  the status strip). Click the encoding in a pane's status strip to read the
+  file again as another encoding, save it with another one, or change its
+  line endings. When two files differ only in line endings, the toolbar says so.
 - Ignore white space (trailing, changes in amount, all), case and blank lines
 - Syntax highlighting (Pygments, chosen by file name), line numbers, visible
   white space

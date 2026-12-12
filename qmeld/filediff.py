@@ -11,14 +11,14 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDial
 
 from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
-from qmeld.fileio import FileInfo, changed_on_disk, save_file
+from qmeld.fileio import FileInfo, changed_on_disk, decode_as, save_file
 from qmeld.findbar import FindBar
 from qmeld.gutter import ActionGutter, ActionMode
 from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import CompareOptions, ComparisonModel
-from qmeld.panestatus import PaneHeader, PaneStatus
+from qmeld.panestatus import PaneHeader, PaneStatus, encoding_name
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
 PANE_LEFT, PANE_RIGHT = -1, 1
@@ -136,6 +136,10 @@ class FileDiffView(QWidget):
         self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
         self._update_labels()
         self._make_actions()
+        for i, status in enumerate(self.statuses):
+            status.reload_requested.connect(partial(self.reload_with_encoding, i))
+            status.save_encoding_requested.connect(partial(self.set_save_encoding, i))
+            status.eol_requested.connect(partial(self.set_eol, i))
         if n == 3:
             for ed in self.editors:
                 ed.extra_menu_actions = lambda: [self._actions[f"take-{k}"] for k in
@@ -213,8 +217,12 @@ class FileDiffView(QWidget):
             self.headers[i].set_role(role, accent=bool(self.roles) and i == 1)
             lexer = syntax.lexer_for(name)
             self.statuses[i].set_file(
-                self.infos[i].encoding, self.infos[i].eol, lexer.name if lexer else "Plain Text"
+                self.infos[i].encoding,
+                self.infos[i].eol,
+                lexer.name if lexer else "Plain Text",
+                guessed=self.infos[i].guessed,
             )
+            self.statuses[i].set_reload_enabled(bool(name) and os.path.exists(name))
 
     def _save_pane(self, pane: int) -> None:
         if not self.save(pane):
@@ -239,7 +247,11 @@ class FileDiffView(QWidget):
         """"Change 2 of 8 · 1 conflict", for the toolbar."""
         text = self._progress_core()
         note = self.model.options.summary()
-        return f"{text} · {note}" if note else text
+        if note:
+            text = f"{text} · {note}"
+        if self.line_endings_differ():
+            text += " · line endings differ"
+        return text
 
     def _progress_core(self) -> str:
         total = self.model.differ.diff_count()
@@ -757,6 +769,98 @@ class FileDiffView(QWidget):
         src, dst = self._action_panes(direction, reverse=True)
         if 0 <= src < self.num_panes and 0 <= dst < self.num_panes:
             self._replace_text(dst, self.model.merge_pair(src, dst))
+
+    # -- encodings and line endings -----------------------------------------
+
+    def reload_with_encoding(self, pane: int, codec: str) -> bool:
+        """Read the pane's file again as ``codec`` (when the guess was wrong)."""
+        path = self.paths[pane]
+        if not path or not os.path.exists(path):
+            self.report_error("Cannot reload", "This pane has no file on disk to read again.")
+            return False
+        if self.is_modified(pane) and not self.confirm_discard_edits(pane):
+            return False
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+                mtime = os.fstat(f.fileno()).st_mtime_ns
+            text, info = decode_as(data, codec)
+        except (UnicodeDecodeError, LookupError):
+            self.report_error(
+                "Cannot reload", f"{os.path.basename(path)} cannot be read as {encoding_name(codec)}."
+            )
+            return False
+        except OSError as err:
+            self.report_error("Cannot reload", f"{path}\n\n{err.strerror or err}")
+            return False
+        info.mtime_ns = mtime
+        ed = self.editors[pane]
+        read_only = ed.isReadOnly()
+        ed.setReadOnly(False)
+        self._replace_text(pane, text)
+        ed.setReadOnly(read_only)
+        ed.document().clearUndoRedoStacks()
+        ed.document().setModified(False)
+        self.infos[pane] = info
+        if self.num_panes == 3 and not self.is_modified(1):
+            # what was open and what counts as settled are measured from the text
+            self._remember_conflicts()
+            self._remember_baseline()
+        self.update_chunks()
+        self._update_labels()
+        self.progress_changed.emit()
+        self.state_changed.emit()
+        return True
+
+    def confirm_discard_edits(self, pane: int) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "Discard changes?",
+            "Reading the file again replaces the changes made in this pane.",
+            parent=self,
+        )
+        ok = box.addButton("&Discard Changes", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def set_save_encoding(self, pane: int, codec: str) -> bool:
+        """Write the pane with another encoding the next time it is saved."""
+        text = self.editors[pane].text()
+        try:
+            text.encode(codec)
+        except UnicodeEncodeError as err:
+            self.report_error(
+                "Cannot change the encoding",
+                f"{encoding_name(codec)} cannot store “{err.object[err.start:err.end]}”. Nothing was changed.",
+            )
+            return False
+        except LookupError:
+            return False
+        info = self.infos[pane]
+        if info.encoding.replace("_", "-") != codec.replace("_", "-"):
+            info.encoding, info.guessed = codec, False
+            self.editors[pane].document().setModified(True)
+        self._update_labels()
+        self.state_changed.emit()
+        return True
+
+    def set_eol(self, pane: int, eol: str) -> None:
+        """Write the pane with these line endings the next time it is saved."""
+        info = self.infos[pane]
+        if info.eol != eol:
+            info.eol = eol
+            self.editors[pane].document().setModified(True)
+        self._update_labels()
+        self.progress_changed.emit()
+        self.state_changed.emit()
+
+    def line_endings_differ(self) -> bool:
+        """Whether files of the comparison use different line endings (the text
+        is compared with them removed, so this is not a difference otherwise)."""
+        eols = {self.infos[i].eol for i in range(self.num_panes) if self.infos[i].mtime_ns is not None}
+        return len(eols) > 1
 
     # -- saving -------------------------------------------------------------
 
