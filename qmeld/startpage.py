@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -25,11 +26,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qmeld import icons
 from qmeld.prefs import settings
 
 MAX_RECENT = 12
 KINDS = ("file", "folder", "repository")
 LABELS = {"file": "File", "folder": "Folder", "repository": "Version control"}
+ICONS = {"file": "new-file", "folder": "new-folder", "repository": "new-repository"}
 
 
 def load_recent() -> list[tuple[str, list[str]]]:
@@ -125,8 +128,15 @@ class StartPage(QWidget):
             b = QToolButton(self)
             b.setText(LABELS[kind])
             b.setCheckable(True)
-            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            b.setMinimumSize(130, 56)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setIconSize(QSize(44, 44))
+            b.setMinimumSize(150, 88)
+            # the chosen kind gets an outline, not the loud fill of the default style
+            b.setStyleSheet(
+                "QToolButton { border: 1px solid palette(mid); border-radius: 5px; padding: 8px; }"
+                "QToolButton:hover { background: palette(alternate-base); }"
+                "QToolButton:checked { border: 2px solid palette(highlight); background: palette(alternate-base); }"
+            )
             group.addButton(b)
             modes.addWidget(b)
             b.clicked.connect(lambda _c=False, k=kind: self.set_kind(k))
@@ -193,9 +203,23 @@ class StartPage(QWidget):
         outer.addStretch(1)
 
         self.kind = "file"
+        self._draw_icons()
         self.setAcceptDrops(False)
         self.set_kind("file")
         self.reload_recent()
+
+    def _draw_icons(self) -> None:
+        """Large grey icons; redrawn when the colour scheme changes."""
+        color = self.palette().color(QPalette.ColorRole.WindowText)
+        color.setAlpha(175)
+        dpr = self.devicePixelRatioF()
+        for kind, button in self.kind_buttons.items():
+            button.setIcon(icons.large_icon(ICONS[kind], color, 44, dpr))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (event.Type.PaletteChange, event.Type.ThemeChange):
+            self._draw_icons()
 
     # -- state ---------------------------------------------------------------
 
