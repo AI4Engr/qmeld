@@ -82,7 +82,8 @@ In a three-way comparison the left and right panes are the two changed
 versions and the **middle pane is the merge result**. It starts as the common
 ancestor, or as the automatic merge with `--auto-merge`. `-o` names the file
 the middle pane saves to; without it the middle pane saves over the second file
-(with `--auto-merge` it has no file name and asks for one).
+(with `--auto-merge` and no `-o` it has no file name, and the save button above
+the pane asks for one).
 
 Options that set what counts as a difference for this run (View > Ignore
 Differences sets and remembers them):
