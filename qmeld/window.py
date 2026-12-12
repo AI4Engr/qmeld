@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+from functools import partial
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget, QWidget
+from PySide6.QtWidgets import QMainWindow, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
@@ -39,6 +41,7 @@ class CompareWindow(QMainWindow):
         #: file tab opened from a version control view -> (that view, its plan)
         self._vc_plans: dict[FileDiffView, tuple[VcView, DiffPlan]] = {}
         self._make_menus()
+        self._make_toolbar()
         self.line_numbers = settings().value("view/line_numbers", False, type=bool)
         self.line_numbers_action.setChecked(self.line_numbers)
         self.editor_prefs = load_editor_prefs()
@@ -248,6 +251,9 @@ class CompareWindow(QMainWindow):
             )
             self._edit_actions.append(act)
 
+        self.toolbar_action = QAction("Show &Toolbar", self)
+        self.toolbar_action.setCheckable(True)
+        self.toolbar_action.setChecked(settings().value("view/toolbar", True, type=bool))
         self.line_numbers_action = QAction("Show &Line Numbers", self)
         self.line_numbers_action.setCheckable(True)
         self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
@@ -271,6 +277,96 @@ class CompareWindow(QMainWindow):
         self.file_menu.addAction(self.quit_action)
         self.changes_menu.menuAction().setVisible(self.changes_menu.actions() != [])
         self.edit_menu.menuAction().setVisible(self.edit_menu.actions() != [])
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.toolbar_action)
+        self._fill_toolbar(w)
+
+    # -- toolbar ------------------------------------------------------------
+
+    #: The buttons of each kind of tab, in order; ``None`` is a separator.
+    FILE_TOOLS = ("save", "undo", "redo", None, "previous-change", "next-change", None,
+                  "push-left", "push-right", None, "find")
+    DIR_TOOLS = ("compare", "refresh", None, "previous-change", "next-change", None,
+                 "copy-left", "copy-right", "delete")
+    VC_TOOLS = ("refresh", None, "previous-change", "next-change", None, "vc-commit",
+                "vc-update", "vc-push", None, "vc-add", "vc-revert")
+
+    #: Stock icons: there is no icon theme on Windows to ask.
+    TOOL_ICONS = {
+        "save": QStyle.StandardPixmap.SP_DialogSaveButton,
+        "previous-change": QStyle.StandardPixmap.SP_ArrowUp,
+        "next-change": QStyle.StandardPixmap.SP_ArrowDown,
+        "push-left": QStyle.StandardPixmap.SP_ArrowLeft,
+        "push-right": QStyle.StandardPixmap.SP_ArrowRight,
+        "copy-left": QStyle.StandardPixmap.SP_ArrowLeft,
+        "copy-right": QStyle.StandardPixmap.SP_ArrowRight,
+        "refresh": QStyle.StandardPixmap.SP_BrowserReload,
+        "delete": QStyle.StandardPixmap.SP_TrashIcon,
+        "vc-revert": QStyle.StandardPixmap.SP_DialogResetButton,
+        "vc-commit": QStyle.StandardPixmap.SP_DialogApplyButton,
+    }
+
+    def _make_toolbar(self) -> None:
+        self.toolbar = QToolBar("Main", self)
+        self.toolbar.setObjectName("main-toolbar")
+        self.toolbar.setMovable(False)
+        self.toolbar.setFloatable(False)
+        self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolbar)
+        self.toolbar_action.toggled.connect(self._toggle_toolbar)
+        self.toolbar.setVisible(self.toolbar_action.isChecked())
+
+    def _toggle_toolbar(self, show: bool) -> None:
+        settings().setValue("view/toolbar", show)
+        self.toolbar.setVisible(show)
+
+    def _fill_toolbar(self, w: QWidget | None) -> None:
+        self.toolbar.clear()
+        if isinstance(w, FileDiffView):
+            names, lookup = self.FILE_TOOLS, self._file_tool
+        elif isinstance(w, DirView):
+            names, lookup = self.DIR_TOOLS, partial(self._tool_of, w)
+        elif isinstance(w, VcView):
+            names, lookup = self.VC_TOOLS, partial(self._tool_of, w)
+        else:
+            return
+        style = self.style()
+        for name in names:
+            if name is None:
+                self.toolbar.addSeparator()
+                continue
+            act = lookup(name)
+            if act is None:
+                continue
+            if act.icon().isNull() and name in self.TOOL_ICONS:
+                act.setIcon(style.standardIcon(self.TOOL_ICONS[name]))
+                act.setIconVisibleInMenu(False)
+            self.toolbar.addAction(act)
+            button = self.toolbar.widgetForAction(act)
+            if isinstance(button, QToolButton):
+                # Icon alone where there is one (the tooltip says what it is),
+                # a short word where there is not.
+                has_icon = not act.icon().isNull()
+                button.setToolButtonStyle(
+                    Qt.ToolButtonStyle.ToolButtonIconOnly if has_icon else Qt.ToolButtonStyle.ToolButtonTextOnly
+                )
+                tip = act.text().replace("&", "")
+                keys = act.shortcut().toString() or act.toolTip() if name in ("undo", "redo") else act.shortcut().toString()
+                button.setToolTip(f"{tip} ({keys})" if keys else tip)
+
+    @staticmethod
+    def _tool_of(view, name: str) -> QAction | None:
+        try:
+            return view.action(name)
+        except KeyError:
+            return None
+
+    def _file_tool(self, name: str) -> QAction | None:
+        v = self.view
+        if name in ("undo", "redo"):
+            return self._edit_actions[0 if name == "undo" else 1]
+        return v.action(name) if v is not None else None
 
     def _file_menus(self, v: FileDiffView) -> None:
         self.file_menu.addAction(v.action("save"))
