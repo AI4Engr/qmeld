@@ -202,16 +202,25 @@ class DirView(QWidget):
               lambda on: self.set_option("shallow_comparison", on))
         check("ignore-blank-lines", "Ignore &Blank Lines", opts.ignore_blank_lines,
               lambda on: self.set_option("ignore_blank_lines", on))
-        self.name_filter_actions = [
-            self._filter_action(f, "name") for f in opts.name_filters
-        ]
-        self.text_filter_actions = [
-            self._filter_action(f, "text") for f in opts.text_filters
-        ]
+        self._make_filter_actions()
         for v in self.views:
             for name in ("compare", "copy-left", "copy-right", "delete", "refresh"):
                 v.addAction(self._actions[name])
         self._update_actions()
+
+    def _make_filter_actions(self) -> None:
+        opts = self.options
+        self.name_filter_actions = [self._filter_action(f, "name") for f in opts.name_filters]
+        self.text_filter_actions = [self._filter_action(f, "text") for f in opts.text_filters]
+
+    def reload_filters(self) -> None:
+        """Use the filters saved in the preferences (after they were edited)."""
+        from qmeld.prefs import load_filters
+
+        self.options.name_filters = load_filters("name")
+        self.options.text_filters = load_filters("text")
+        self._make_filter_actions()
+        self.refresh()
 
     def _filter_action(self, entry, kind: str) -> QAction:
         act = QAction(entry.label, self)

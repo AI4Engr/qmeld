@@ -11,7 +11,9 @@ Syntax Highlighting turns it off). Two- and three-way folder comparison (with Me
 status filters, ignore case, text filters) opens files in tabs and can copy
 to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
 trash). Alt+Up / Alt+Down jump between differing rows; the filter and
-comparison options are remembered between runs. The version-control view, smooth (pixel) scrolling and a preferences dialog are not done yet.
+comparison options are remembered between runs. File > Preferences (Ctrl+,)
+sets the editor font and tab width, the colour scheme, and edits the folder
+comparison filters. The version-control view and smooth (pixel) scrolling are not done yet.
 
 ## Install and run
 

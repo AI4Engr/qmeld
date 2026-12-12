@@ -85,6 +85,9 @@ def main(argv=None) -> int:
     from qmeld.window import CompareWindow
 
     app = QApplication(sys.argv[:1])
+    from qmeld.prefs import apply_color_scheme
+
+    apply_color_scheme()
     try:
         view = build_view(args)
     except OSError as e:

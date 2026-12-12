@@ -638,6 +638,11 @@ class FileDiffView(QWidget):
         if ok:
             self.goto_line(pane, line)
 
+    def apply_editor_prefs(self, prefs) -> None:
+        for ed in self.editors:
+            ed.apply_prefs(prefs)
+        self.queue_draw()
+
     def set_line_numbers(self, show: bool) -> None:
         for ed in self.editors:
             ed.set_line_numbers(show)

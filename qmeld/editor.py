@@ -47,6 +47,18 @@ class DiffEditor(QPlainTextEdit):
         #: for the visible lines, in UTF-16 columns (what Qt uses).
         self.inline_provider = None
 
+    def apply_prefs(self, prefs) -> None:
+        """Font and tab width from the preferences (``qmeld.prefs.EditorPrefs``)."""
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        if prefs.font_family:
+            font.setFamily(prefs.font_family)
+        if prefs.font_size > 0:
+            font.setPointSize(prefs.font_size)
+        self.setFont(font)
+        self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * prefs.tab_width)
+        self._update_number_width()
+        self.viewport().update()
+
     # -- line numbers -------------------------------------------------------
 
     def line_numbers_shown(self) -> bool:

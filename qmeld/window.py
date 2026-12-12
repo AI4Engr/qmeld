@@ -8,8 +8,9 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget, QWidget
 
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
+from qmeld.prefsdialog import PreferencesDialog
 from qmeld.fileio import FileInfo, load_file, looks_binary
-from qmeld.prefs import settings
+from qmeld.prefs import apply_color_scheme, load_editor_prefs, settings
 
 
 def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
@@ -36,6 +37,7 @@ class CompareWindow(QMainWindow):
         self._make_menus()
         self.line_numbers = settings().value("view/line_numbers", False, type=bool)
         self.line_numbers_action.setChecked(self.line_numbers)
+        self.editor_prefs = load_editor_prefs()
         self.syntax = settings().value("view/syntax_highlighting", True, type=bool)
         self.syntax_action.setChecked(self.syntax)
         if widget is not None:
@@ -57,6 +59,7 @@ class CompareWindow(QMainWindow):
 
     def add_tab(self, widget: QWidget) -> int:
         if isinstance(widget, FileDiffView):
+            widget.apply_editor_prefs(self.editor_prefs)
             widget.set_line_numbers(self.line_numbers)
             widget.set_syntax_highlighting(self.syntax)
             widget.state_changed.connect(self._update_titles)
@@ -128,6 +131,9 @@ class CompareWindow(QMainWindow):
         self.close_tab_action.triggered.connect(
             lambda: self.close_tab(self.tabs.currentIndex())
         )
+        self.preferences_action = QAction("&Preferences…", self)
+        self.preferences_action.setShortcut(QKeySequence("Ctrl+,"))
+        self.preferences_action.triggered.connect(self.show_preferences)
         self.quit_action = QAction("&Quit", self)
         self.quit_action.setShortcut(QKeySequence("Ctrl+Q"))
         self.quit_action.triggered.connect(self.close)
@@ -177,6 +183,7 @@ class CompareWindow(QMainWindow):
         elif isinstance(w, DirView):
             self._dir_menus(w)
         self.file_menu.addSeparator()
+        self.file_menu.addAction(self.preferences_action)
         self.file_menu.addAction(self.close_tab_action)
         self.file_menu.addAction(self.quit_action)
         self.changes_menu.menuAction().setVisible(self.changes_menu.actions() != [])
@@ -265,6 +272,23 @@ class CompareWindow(QMainWindow):
         for v in self.views():
             v.set_line_numbers(show)
         settings().setValue("view/line_numbers", show)
+
+    def show_preferences(self) -> None:
+        dialog = PreferencesDialog(self)
+        if dialog.exec():
+            self.apply_preferences()
+
+    def apply_preferences(self) -> None:
+        """Pick up changed preferences in everything that is open."""
+        self.editor_prefs = load_editor_prefs()
+        apply_color_scheme()
+        for w in self._widgets():
+            if isinstance(w, FileDiffView):
+                w.apply_editor_prefs(self.editor_prefs)
+                w.set_syntax_highlighting(self.syntax)  # the colours follow the scheme
+            elif isinstance(w, DirView):
+                w.reload_filters()
+        self._rebuild_menus()
 
     def _toggle_syntax(self, on: bool) -> None:
         self.syntax = on
