@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFontComboBox,
     QFormLayout,
+    QLabel,
     QHBoxLayout,
     QPushButton,
     QSpinBox,
@@ -21,9 +23,12 @@ from PySide6.QtWidgets import (
 )
 
 from qmeld._vendor.meld.filters import FilterEntry
+from qmeld import theme as themes
 from qmeld.editor import default_font
 from qmeld.prefs import (
     EditorPrefs,
+    available_themes,
+    themes_dir,
     load_editor_prefs,
     load_filters,
     save_editor_prefs,
@@ -33,6 +38,65 @@ from qmeld.prefs import (
 from qmeld.dirtree import default_name_filters, default_text_filters
 
 COLOR_SCHEMES = (("system", "Same as system"), ("light", "Light"), ("dark", "Dark"))
+
+
+class ThemePreview(QWidget):
+    """A few lines painted in a theme's colours: equal, inserted, changed, conflicting."""
+
+    SAMPLE = (
+        ("  def total(items):", None, ()),
+        ("+     return sum(items)", "insert", ()),
+        ("-     return sum(items) + tax", "replace", ((22, 26),)),
+        ("!     return sum(items) * rate", "conflict", ()),
+        ("  print(total(prices))", None, ()),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._theme = None
+        self.setMinimumHeight(110)
+        self.setFont(default_font())
+
+    def set_theme(self, theme) -> None:
+        self._theme = theme
+        self.update()
+
+    def colors(self):
+        """``(background, text, fills by kind, inline colour)`` as the theme shows them."""
+        t = self._theme
+        pal = self.palette()
+        base = t.base if t is not None and t.base is not None else pal.base().color()
+        text = t.text if t is not None and t.text is not None else pal.text().color()
+        dark = themes.is_dark(base)
+        if t is not None and t.colors is not None:
+            fills = t.colors
+        else:
+            fills = themes.DARK if dark else themes.LIGHT
+        if t is not None and t.inline is not None:
+            inline = t.inline
+        else:
+            inline = themes.INLINE_DARK if dark else themes.INLINE_LIGHT
+        return base, text, fills, inline
+
+    def paintEvent(self, event) -> None:
+        base, text, fills, inline = self.colors()
+        p = QPainter(self)
+        p.fillRect(self.rect(), base)
+        height = self.fontMetrics().lineSpacing() + 2
+        char = self.fontMetrics().horizontalAdvance("0")
+        for row, (line, kind, marks) in enumerate(self.SAMPLE):
+            rect = QRectF(0, row * height + 4, self.width(), height)
+            if kind:
+                p.fillRect(rect, fills[kind].fill)
+                p.fillRect(QRectF(0, rect.top(), self.width(), 1), fills[kind].line)
+                p.fillRect(QRectF(0, rect.bottom() - 1, self.width(), 1), fills[kind].line)
+            for lo, hi in marks:
+                p.fillRect(QRectF(6 + lo * char, rect.top() + 1, (hi - lo) * char, height - 2), inline)
+            p.setPen(text)
+            p.drawText(rect.adjusted(6, 0, 0, 0), int(Qt.AlignmentFlag.AlignVCenter), line)
+        p.setPen(self.palette().mid().color())
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
 
 
 class FilterTable(QWidget):
@@ -151,6 +215,26 @@ class PreferencesDialog(QDialog):
         current = s.value("ui/color_scheme", "system", type=str)
         self.scheme.setCurrentIndex(max(0, self.scheme.findData(current)))
         look_form.addRow("&Color scheme:", self.scheme)
+        self.theme_box = QComboBox()
+        self.themes = available_themes()
+        for name in self.themes:
+            self.theme_box.addItem(name, name)
+        chosen = s.value("ui/theme", themes.DEFAULT_THEME, type=str)
+        self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(chosen)))
+        self.preview = ThemePreview()
+        look_form.addRow("&Theme:", self.theme_box)
+        look_form.addRow(self.preview)
+        folder, problems = themes_dir(), themes.load_user_themes(themes_dir())[1]
+        note = QLabel(f"Your own themes: JSON files in {folder}")
+        note.setWordWrap(True)
+        note.setEnabled(False)
+        look_form.addRow(note)
+        if problems:
+            warn = QLabel("Not usable: " + "; ".join(problems))
+            warn.setWordWrap(True)
+            look_form.addRow(warn)
+        self.theme_box.currentIndexChanged.connect(self._theme_changed)
+        self._theme_changed()
 
         saved = s.value("folders/filters_saved", False, type=bool)
         self.name_filters = FilterTable(
@@ -176,6 +260,16 @@ class PreferencesDialog(QDialog):
         layout.addWidget(tabs)
         layout.addWidget(self.buttons)
         self.resize(560, 420)
+
+    def selected_theme(self):
+        return self.themes[self.theme_box.currentData()]
+
+    def _theme_changed(self, _index: int = 0) -> None:
+        theme = self.selected_theme()
+        self.preview.set_theme(theme)
+        # a theme that is light or dark decides that itself
+        self.scheme.setEnabled(theme.scheme is None)
+        self.scheme.setToolTip("" if theme.scheme is None else "The theme sets this")
 
     def _update_font_enabled(self) -> None:
         self.font_box.setEnabled(not self.system_font.isChecked())
@@ -203,6 +297,7 @@ class PreferencesDialog(QDialog):
         s = settings()
         save_editor_prefs(self.editor_prefs(), s)
         s.setValue("ui/color_scheme", self.scheme.currentData())
+        s.setValue("ui/theme", self.theme_box.currentData())
         save_filters("name", self.name_filters.entries(), s)
         save_filters("text", self.text_filters.entries(), s)
         s.setValue("folders/filters_saved", True)

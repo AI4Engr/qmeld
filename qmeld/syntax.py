@@ -112,7 +112,12 @@ class SyntaxHighlighter(QSyntaxHighlighter):
     def __init__(self, document: QTextDocument, lexer, dark: bool = False):
         super().__init__(document)
         self.lexer = lexer
-        self._style = get_style_by_name(DARK_STYLE if dark else LIGHT_STYLE)
+        from qmeld import theme
+
+        try:
+            self._style = get_style_by_name(theme.syntax_style(dark, LIGHT_STYLE, DARK_STYLE))
+        except ClassNotFound:  # a theme names a style this Pygments does not have
+            self._style = get_style_by_name(DARK_STYLE if dark else LIGHT_STYLE)
         self._formats: dict[object, QTextCharFormat | None] = {}
         #: block number -> (line text when lexed, spans)
         self._cache: dict[int, tuple[str, list]] = {}

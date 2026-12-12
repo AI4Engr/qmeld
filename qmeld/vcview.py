@@ -28,6 +28,7 @@ from qmeld.vctree import DEFAULT_FILTERS, STATE_FILTERS, DiffPlan, VcComparison,
 
 COLUMNS = ("Name", "Status", "Options", "Location")
 NODE_ROLE = Qt.ItemDataRole.UserRole + 1
+STATE_ROLE = Qt.ItemDataRole.UserRole + 2
 
 FILTER_LABELS = {
     "flatten": "&Flatten",
@@ -109,6 +110,7 @@ class VcView(QWidget):
         self.model.setHorizontalHeaderLabels(list(COLUMNS))
         self.tree = QTreeView(self)
         self.tree.setModel(self.model)
+        theme.apply_to(self.tree)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -322,17 +324,24 @@ class VcView(QWidget):
             if node.parent is not None and self.comparison.flattened:
                 folder = os.path.relpath(os.path.dirname(entry.path), self.comparison.location)
                 location.setText("" if folder == "." else folder)
-        bg, fg = vc_colors(state, self.palette().base().color())
+        bg, fg = vc_colors(state, self.tree.palette().base().color())
         font.setItalic(state in (State.NONE, State.IGNORED, State.EMPTY))
         font.setStrikeOut(state in (State.REMOVED, State.MISSING))
         for item in (name, status, extra, location):
             item.setEditable(False)
+            item.setData(int(state), STATE_ROLE)
             item.setFont(font)
             if bg is not None:
                 item.setBackground(QBrush(bg))
             if fg is not None:
                 item.setForeground(QBrush(fg))
         return [name, status, extra, location]
+
+    def apply_theme(self) -> None:
+        theme.apply_to(self.tree)
+        theme.recolor_items(
+            self.model, STATE_ROLE, lambda state, b: vc_colors(State(state), b), self.tree.palette().base().color()
+        )
 
     @staticmethod
     def _root_text(entry) -> str:

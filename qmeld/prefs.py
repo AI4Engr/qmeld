@@ -11,12 +11,38 @@ from qmeld.dirtree import STATUS_FILTER_STATES, ScanOptions
 _FLAGS = ("ignore_case", "ignore_symlinks", "shallow_comparison", "ignore_blank_lines")
 
 
+def themes_dir() -> str:
+    """Where the user's own themes (``*.json``) are looked for."""
+    import os
+
+    return os.path.join(os.path.dirname(settings().fileName()), "themes")
+
+
+def available_themes() -> dict:
+    from qmeld import theme
+
+    return theme.all_themes(themes_dir())
+
+
+def current_theme():
+    """The theme chosen in the preferences (the default one if it is gone)."""
+    from qmeld import theme
+
+    themes = available_themes()
+    return themes.get(settings().value("ui/theme", theme.DEFAULT_THEME, type=str)) or themes[theme.DEFAULT_THEME]
+
+
 def apply_color_scheme(name: str | None = None) -> None:
-    """Force the light or dark look, or follow the system ("system")."""
+    """Pick up the chosen theme, and force the light or dark look (a theme may
+    ask for one) or follow the system ("system")."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QGuiApplication
 
-    name = name or settings().value("ui/color_scheme", "system", type=str)
+    from qmeld import theme
+
+    chosen = current_theme()
+    theme.use(chosen)
+    name = chosen.scheme or name or settings().value("ui/color_scheme", "system", type=str)
     scheme = {
         "light": Qt.ColorScheme.Light,
         "dark": Qt.ColorScheme.Dark,

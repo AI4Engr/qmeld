@@ -32,6 +32,7 @@ from qmeld.dirtree import STATUS_FILTER_STATES, DirComparison, Node, ScanOptions
 
 COLUMNS = ("Name", "Size", "Modification time")
 NODE_ROLE = Qt.ItemDataRole.UserRole + 1
+STATE_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
 def format_size(size: int) -> str:
@@ -105,6 +106,7 @@ class DirView(QWidget):
         self.views: list[QTreeView] = []
         for i in range(self.num_panes):
             self.views.append(self._make_view(i))
+        self.apply_theme()
         self.status = QLabel("", self)
         self.views[0].selectionModel().selectionChanged.connect(
             lambda *_: self._update_actions()
@@ -523,10 +525,11 @@ class DirView(QWidget):
             else:
                 italic = True
         size.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        base = self.palette().base().color()
+        base = self.views[0].palette().base().color()
         bg, fg = self._colors_for(state, base)
         for item in (name, size, mtime):
             item.setEditable(False)
+            item.setData(int(state), STATE_ROLE)
             if bg is not None:
                 item.setBackground(QBrush(bg))
             if fg is not None:
@@ -554,6 +557,15 @@ class DirView(QWidget):
         if state in (State.NOCHANGE, State.EMPTY):
             return None, QColor("#888888")
         return None, None
+
+    def apply_theme(self) -> None:
+        """Colours of the chosen theme, for the tree and the rows already shown."""
+        for v in self.views:
+            theme.apply_to(v)
+        base = self.views[0].palette().base().color()
+        theme.recolor_items(
+            self.model, STATE_ROLE, lambda state, b: self._colors_for(State(state), b), base
+        )
 
     def update_node(self, node: Node) -> None:
         """Re-read one row from disk and redraw it (after a file changed)."""

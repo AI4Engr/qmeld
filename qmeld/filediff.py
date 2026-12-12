@@ -167,6 +167,7 @@ class FileDiffView(QWidget):
         self._remember_baseline()
         self._settled_pairs: dict = {}
         self.update_chunks()
+        self.apply_theme()
         if app := QApplication.instance():
             app.installEventFilter(self)
 
@@ -417,6 +418,21 @@ class FileDiffView(QWidget):
             only_differences=only_differences,
             roles=self.roles,
         )
+
+    def apply_theme(self) -> None:
+        """Background, text and diff colours of the chosen theme."""
+        for ed in self.editors:
+            theme.apply_to(ed)
+        theme.apply_to(self.detail)
+        for box in self.detail.boxes:
+            theme.apply_to(box)
+        self.detail._shown = None
+        self._update_detail()
+        if self._syntax:
+            self.set_syntax_highlighting(True)  # the style may depend on the theme
+        for ed in self.editors:
+            ed.viewport().update()
+        self.queue_draw()
 
     # -- detail pane ----------------------------------------------------------
 

@@ -119,7 +119,7 @@ class ChunkMap(QWidget):
 
     def _ensure_marks(self) -> QPixmap:
         ed = self._editor()
-        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount(), round(self._lines(), 2))
+        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount(), round(self._lines(), 2), theme.generation)
         if self._pixmap is None or self._pixmap_key != key:
             self._pixmap, self._pixmap_key = self._render_chunks(), key
         return self._pixmap

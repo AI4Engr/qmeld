@@ -986,9 +986,13 @@ class CompareWindow(QMainWindow):
         for w in self._widgets():
             if isinstance(w, FileDiffView):
                 w.apply_editor_prefs(self.editor_prefs)
+                w.apply_theme()
                 w.set_syntax_highlighting(self.syntax)  # the colours follow the scheme
             elif isinstance(w, DirView):
                 w.reload_filters()
+                w.apply_theme()
+            elif isinstance(w, VcView):
+                w.apply_theme()
         self._rebuild_menus()
 
     @property

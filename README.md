@@ -230,6 +230,31 @@ Ctrl to copy above/below.
 | Ctrl+W | Close tab |
 | Ctrl+Q | Quit |
 
+## Themes
+
+File > Preferences > Appearance > Theme picks the colours of the editors, the
+diff highlighting and the syntax highlighting, with a preview. Built in: Meld
+(the default: follows the system, light or dark), Meld light, Meld dark, Black,
+High contrast light / dark, Colour-blind safe light / dark (blue, orange and
+reddish purple instead of green and red; checked for red-green colour
+blindness) and Solarized light / dark. Text stays readable on every diff colour
+(the test suite checks the contrast of each built-in theme).
+
+Your own theme is a small JSON file in the `themes` folder next to the settings
+file (`%APPDATA%/qmeld/themes` on Windows, `~/.config/qmeld/themes` on Linux),
+so a team can share one. Everything but the name is optional:
+
+    {"name": "My theme", "scheme": "dark",
+     "base": "#000000", "text": "#dddddd",
+     "insert":   ["#fill", "#line"],
+     "replace":  ["#fill", "#line"],
+     "conflict": ["#fill", "#line"],
+     "inline": "#1f5f9f", "current": "#ffffff1f", "syntax": "monokai"}
+
+`scheme` (light or dark) is the Qt colour scheme to force; `insert`, `replace`
+and `conflict` go together; colours are `#rrggbb` or `#rrggbbaa`; `syntax` is
+any Pygments style name. A file that cannot be used is named in the Preferences.
+
 ## Preferences
 
 File > Preferences (Ctrl+,) sets the editor font and size, tab width, the
