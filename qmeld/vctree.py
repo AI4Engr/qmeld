@@ -68,6 +68,9 @@ class VcComparison:
         """Fill the tree; a generator so a UI can run it in slices."""
         yield "Scanning repository"
         if refresh:
+            # Meld's Vc keeps the "Staged" notes across refreshes; a view
+            # that starts again from scratch must not.
+            self.vc._tree_meta_cache.clear()
             self.vc.refresh_vc_state()
         self.root.children.clear()
         prefix = len(self.location) + 1
@@ -142,6 +145,8 @@ class DiffPlan:
     temps: list[str] = field(default_factory=list)
     #: For a conflict, where the merge result (middle pane) is saved.
     merge_output: str | None = None
+    #: The working file this plan was made for (set by whoever opens it).
+    source: str = ""
 
 
 def prepare_diff(

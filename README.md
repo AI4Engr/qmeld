@@ -13,7 +13,10 @@ to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
 trash). Alt+Up / Alt+Down jump between differing rows; the filter and
 comparison options are remembered between runs. File > Preferences (Ctrl+,)
 sets the editor font and tab width, the colour scheme, and edits the folder
-comparison filters. The version-control view and smooth (pixel) scrolling are not done yet.
+comparison filters. A version control view (git only) lists a repository's changes, opens a file
+against HEAD or a conflict as a three-way merge, and runs add, unstage,
+commit, revert, remove, resolve, pull and push with the output in a console.
+Smooth (pixel) scrolling is not done yet.
 
 ## Install and run
 
@@ -23,6 +26,7 @@ comparison filters. The version-control view and smooth (pixel) scrolling are no
     qmeld local base remote -o merged   # middle pane saves to `merged`
     qmeld dirA dirB [dirC]              # folder comparison; Enter opens a file in a tab
     qmeld dir file                      # compares the file with its namesake in dir
+    qmeld repo                          # changes in a git repository
 
 Needs Python 3.10+, PySide6 and Pygments.
 

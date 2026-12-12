@@ -21,13 +21,32 @@ def parse_args(argv=None) -> argparse.Namespace:
         description="Meld, ported to Qt. Compare two files or folders, or merge "
         "three files (LOCAL BASE REMOTE: the middle pane is the merge result).",
     )
-    p.add_argument("files", nargs="+", metavar="PATH", help="2 or 3 files or folders")
+    p.add_argument(
+        "files",
+        nargs="+",
+        metavar="PATH",
+        help="2 or 3 files or folders; or one folder in a git repository to "
+        "see its changes",
+    )
     p.add_argument(
         "-o", "--output", help="file the middle pane saves to (3-way merge only)"
     )
     args = p.parse_args(argv)
+    args.vc = None
+    if len(args.files) == 1:
+        from qmeld.vctree import find_vcs
+
+        path = os.path.abspath(args.files[0])
+        if not os.path.exists(path):
+            p.error(f"{args.files[0]}: no such file or folder")
+        found = find_vcs(path if os.path.isdir(path) else os.path.dirname(path))
+        if not found:
+            p.error(f"{args.files[0]} is not in a version controlled folder")
+        args.vc = (found[0], path if os.path.isdir(path) else os.path.dirname(path))
+        args.folders = False
+        return args
     if len(args.files) not in (2, 3):
-        p.error("expected 2 or 3 files or folders")
+        p.error("expected 2 or 3 files or folders, or 1 folder in a repository")
     if args.output and len(args.files) != 3:
         p.error("--output needs three files")
     dirs = [os.path.isdir(f) for f in args.files]
@@ -47,6 +66,11 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def build_view(args: argparse.Namespace):
     """Build the comparison view (files or folders). Raises OSError."""
+    if args.vc:
+        from qmeld.vcview import VcView
+
+        cls, path = args.vc
+        return VcView(cls(path))
     if args.folders:
         from qmeld.dirview import DirView
 

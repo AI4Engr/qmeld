@@ -52,6 +52,9 @@ class FileDiffView(QWidget):
         self.editors = [DiffEditor(self) for _ in texts]
         self.labels = [QLabel(self) for _ in texts]
         self.focus_pane = 0
+        #: Pane captions and tab title to show instead of the file names.
+        self.label_overrides: list[str | None] = [None] * n
+        self.tab_title: str | None = None
         self.highlighters: list[syntax.SyntaxHighlighter | None] = [None] * n
         self._syntax = False
         #: Panes written to disk at least once.
@@ -156,10 +159,16 @@ class FileDiffView(QWidget):
         self._update_labels()
         self.state_changed.emit()
 
+    def set_labels(self, labels: list[str | None], title: str | None = None) -> None:
+        self.label_overrides = list(labels)
+        self.tab_title = title
+        self._update_labels()
+        self.state_changed.emit()
+
     def _update_labels(self) -> None:
         for i, label in enumerate(self.labels):
             name = self.paths[i]
-            text = os.path.basename(name) if name else "<unnamed>"
+            text = self.label_overrides[i] or (os.path.basename(name) if name else "<unnamed>")
             if self.is_modified(i):
                 text += " *"
             label.setText(text)
@@ -480,7 +489,15 @@ class FileDiffView(QWidget):
         cur.setPosition(ed.line_pos(line))
         ed.setTextCursor(cur)
 
+    def set_read_only(self, panes) -> None:
+        """Make panes uneditable (repository copies): typing and chunk actions."""
+        panes = set(panes)
+        for i, ed in enumerate(self.editors):
+            ed.setReadOnly(i in panes)
+
     def replace_chunk(self, src: int, dst: int, chunk) -> None:
+        if self.editors[dst].isReadOnly():
+            return
         s, d = self.editors[src], self.editors[dst]
         t0 = s.line_text(chunk.start_a, chunk.end_a)
         cur = QTextCursor(d.document())
@@ -493,6 +510,8 @@ class FileDiffView(QWidget):
         self._place_cursor(d, chunk.start_b)
 
     def copy_chunk(self, src: int, dst: int, chunk, copy_up: bool) -> None:
+        if self.editors[dst].isReadOnly():
+            return
         s, d = self.editors[src], self.editors[dst]
         t0 = s.line_text(chunk.start_a, chunk.end_a)
         cur = QTextCursor(d.document())
@@ -510,6 +529,8 @@ class FileDiffView(QWidget):
 
     def delete_chunk(self, src: int, chunk) -> None:
         ed = self.editors[src]
+        if ed.isReadOnly():
+            return
         start = ed.line_pos(chunk.start_a)
         if chunk.end_a >= ed.document().blockCount():
             # At the end of the buffer remove the previous newline instead,
@@ -523,6 +544,8 @@ class FileDiffView(QWidget):
     def _replace_text(self, pane: int, text: str) -> None:
         """Replace a pane's whole text as one undoable edit."""
         ed = self.editors[pane]
+        if ed.isReadOnly():
+            return
         self._syncing = True
         try:
             cur = QTextCursor(ed.document())

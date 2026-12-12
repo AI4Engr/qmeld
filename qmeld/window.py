@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget, QWidget
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.prefsdialog import PreferencesDialog
+from qmeld.vcview import VcView
+from qmeld.vctree import DiffPlan
 from qmeld.fileio import FileInfo, load_file, looks_binary
 from qmeld.prefs import apply_color_scheme, load_editor_prefs, settings
 
@@ -34,6 +36,8 @@ class CompareWindow(QMainWindow):
         self.resize(1200, 800)
         #: file tab -> (folder view it was opened from, its paths there)
         self._origins: dict[FileDiffView, tuple[DirView, list[str]]] = {}
+        #: file tab opened from a version control view -> (that view, its plan)
+        self._vc_plans: dict[FileDiffView, tuple[VcView, DiffPlan]] = {}
         self._make_menus()
         self.line_numbers = settings().value("view/line_numbers", False, type=bool)
         self.line_numbers_action.setChecked(self.line_numbers)
@@ -68,6 +72,8 @@ class CompareWindow(QMainWindow):
             widget.open_requested.connect(
                 lambda paths, w=widget: self.open_files(paths, origin=w)
             )
+        elif isinstance(widget, VcView):
+            widget.open_requested.connect(lambda path, w=widget: self.open_vc_file(path, w))
         index = self.tabs.addTab(widget, "")
         self.tabs.setCurrentIndex(index)
         self._update_titles()
@@ -98,18 +104,79 @@ class CompareWindow(QMainWindow):
         self.add_tab(view)
         return view
 
+    def open_vc_file(self, path: str, origin: VcView):
+        """Compare a file with the repository (or resolve its conflict) in a tab."""
+        for view, (o, plan) in self._vc_plans.items():
+            if o is origin and os.path.normcase(plan.source) == os.path.normcase(path):
+                self.tabs.setCurrentWidget(view)
+                return view
+        try:
+            plan = origin.plan_for(path)
+            plan.source = path
+            loaded = [load_for_compare(p) for p in plan.paths]
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Cannot compare", str(e))
+            return None
+        view = FileDiffView(
+            [text for text, _info in loaded],
+            paths=list(plan.paths),
+            infos=[info or FileInfo() for _text, info in loaded],
+        )
+        if plan.merge_output:
+            info = load_for_compare(plan.merge_output)[1]
+            view.set_merge_output(plan.merge_output, info)
+        view.set_labels(plan.labels, plan.title)
+        view.set_read_only(
+            i
+            for i, p in enumerate(plan.paths)
+            if p in plan.temps and not (plan.merge_output and i == 1)
+        )
+        self._vc_plans[view] = (origin, plan)
+        self.add_tab(view)
+        return view
+
+    def _forget_view(self, widget: QWidget) -> None:
+        """Drop what was kept for a closing tab and delete its temporary files."""
+        self._origins.pop(widget, None)
+        entry = self._vc_plans.pop(widget, None)
+        if entry is not None:
+            for temp in entry[1].temps:
+                try:
+                    os.chmod(temp, 0o600)
+                    os.remove(temp)
+                except OSError:
+                    pass
+
+    def _offer_to_resolve(self, view: FileDiffView) -> None:
+        """After a conflict was merged and saved, offer to mark it resolved."""
+        origin, plan = self._vc_plans.get(view, (None, None))
+        if plan is None or not plan.merge_output or not view.merge_saved():
+            return
+        if self._ask_resolved(os.path.basename(plan.merge_output)):
+            origin.vc.resolve(origin.runner, [plan.merge_output])
+
+    def _ask_resolved(self, name: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Mark as resolved?",
+            f"“{name}” was saved. Mark the conflict as resolved in version control?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def close_tab(self, index: int) -> bool:
         widget = self.tabs.widget(index)
-        if isinstance(widget, FileDiffView) and not self._confirm_discard(widget):
-            return False
+        if isinstance(widget, FileDiffView):
+            if not self._confirm_discard(widget):
+                return False
+            self._offer_to_resolve(widget)
         if self.tabs.count() == 1:
             self.tabs.removeTab(index)
-            self._origins.pop(widget, None)
+            self._forget_view(widget)
             widget.deleteLater()
             self.close()
             return True
         self.tabs.removeTab(index)
-        self._origins.pop(widget, None)
+        self._forget_view(widget)
         widget.deleteLater()
         return True
 
@@ -117,6 +184,9 @@ class CompareWindow(QMainWindow):
         origin = self._origins.get(view)
         if origin is not None:
             origin[0].update_paths(origin[1])
+        vc = self._vc_plans.get(view)
+        if vc is not None and not vc[0].scanning:
+            vc[0].refresh()
 
     def _on_current_changed(self, _index: int) -> None:
         self._rebuild_menus()
@@ -182,6 +252,8 @@ class CompareWindow(QMainWindow):
             self._file_menus(w)
         elif isinstance(w, DirView):
             self._dir_menus(w)
+        elif isinstance(w, VcView):
+            self._vc_menus(w)
         self.file_menu.addSeparator()
         self.file_menu.addAction(self.preferences_action)
         self.file_menu.addAction(self.close_tab_action)
@@ -261,6 +333,26 @@ class CompareWindow(QMainWindow):
         view.addAction(d.action("expand-all"))
         view.addAction(d.action("collapse-all"))
 
+    def _vc_menus(self, d: VcView) -> None:
+        self.file_menu.addAction(d.action("compare"))
+        self.file_menu.addAction(d.action("refresh"))
+        changes = self.changes_menu
+        changes.addAction(d.action("previous-change"))
+        changes.addAction(d.action("next-change"))
+        changes.addSeparator()
+        for name in ("commit", "update", "push", "add", "unstage", "remove", "revert", "resolve"):
+            changes.addAction(d.action(f"vc-{name}"))
+        changes.addSeparator()
+        changes.addAction(d.action("vc-delete-locally"))
+        view = self.view_menu
+        for key in ("flatten", "modified", "normal", "unknown", "ignored"):
+            view.addAction(d.action(f"filter-{key}"))
+        view.addSeparator()
+        view.addAction(d.action("expand-all"))
+        view.addAction(d.action("collapse-all"))
+        view.addSeparator()
+        view.addAction(d.action("clear-console"))
+
     def _focused_editor(self):
         v = self.view
         if v is None:
@@ -303,7 +395,9 @@ class CompareWindow(QMainWindow):
         if isinstance(widget, FileDiffView):
             names = [os.path.basename(p) if p else "<unnamed>" for p in widget.paths]
             mark = "*" if widget.is_modified() else ""
-            return mark + " — ".join(names)
+            return mark + (widget.tab_title or " — ".join(names))
+        if isinstance(widget, VcView):
+            return os.path.basename(os.path.abspath(widget.vc.location)) + f" ({widget.vc.NAME})"
         if isinstance(widget, DirView):
             return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
         return ""
@@ -343,6 +437,9 @@ class CompareWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if all(self._confirm_discard(v) for v in self.views()):
+            for view in list(self._vc_plans):
+                self._offer_to_resolve(view)
+                self._forget_view(view)
             event.accept()
         else:
             event.ignore()
