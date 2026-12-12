@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QColor, QFontDatabase, QPainter, QTextCursor, QTextDocument
+from PySide6.QtGui import QColor, QFontDatabase, QPainter, QTextCursor, QTextDocument, QTextOption
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
 from qmeld import theme
@@ -240,6 +240,20 @@ class DiffEditor(QPlainTextEdit):
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * prefs.tab_width)
         self._update_number_width()
         self.viewport().update()
+
+    def whitespace_shown(self) -> bool:
+        flags = self.document().defaultTextOption().flags()
+        return bool(flags & QTextOption.Flag.ShowTabsAndSpaces)
+
+    def set_show_whitespace(self, show: bool) -> None:
+        option = self.document().defaultTextOption()
+        flags = option.flags()
+        if show:
+            flags |= QTextOption.Flag.ShowTabsAndSpaces
+        else:
+            flags &= ~QTextOption.Flag.ShowTabsAndSpaces
+        option.setFlags(flags)
+        self.document().setDefaultTextOption(option)
 
     # -- line numbers -------------------------------------------------------
 

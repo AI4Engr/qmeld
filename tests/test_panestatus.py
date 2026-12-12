@@ -50,7 +50,7 @@ def test_display_menu_offers_the_window_toggles(qtbot, tmp_path):
     w = CompareWindow(v)
     qtbot.addWidget(w)
     texts = [a.text().replace("&", "") for a in v.statuses[0].menu.actions()]
-    assert texts == ["Show Line Numbers", "Syntax Highlighting"]
+    assert texts == ["Show Line Numbers", "Show Whitespace", "Syntax Highlighting"]
     v.statuses[0].menu.actions()[0].trigger()
     assert v.line_numbers_shown()
 
@@ -59,3 +59,21 @@ def test_encoding_names():
     assert encoding_name("utf-8") == "Unicode (UTF-8)"
     assert encoding_name("UTF_8") == "Unicode (UTF-8)"
     assert encoding_name("koi8-r") == "KOI8-R"
+
+
+def test_show_whitespace_toggles_every_pane_and_is_remembered(qtbot, tmp_path):
+    from qmeld.prefs import settings
+
+    v = make(tmp_path, qtbot)
+    w = CompareWindow(v)
+    qtbot.addWidget(w)
+    assert not any(ed.whitespace_shown() for ed in v.editors)
+    v.statuses[0].menu.actions()[1].trigger()
+    assert all(ed.whitespace_shown() for ed in v.editors)
+    assert settings().value("view/whitespace", False, type=bool) is True
+    w.whitespace_action.setChecked(False)
+    assert not any(ed.whitespace_shown() for ed in v.editors)
+    # a view opened later follows the setting
+    w.whitespace_action.setChecked(True)
+    w.add_tab(FileDiffView(["a\n", "b\n"]))
+    assert w.views()[-1].whitespace_shown()

@@ -48,6 +48,8 @@ class CompareWindow(QMainWindow):
         self.editor_prefs = load_editor_prefs()
         self.syntax = settings().value("view/syntax_highlighting", True, type=bool)
         self.syntax_action.setChecked(self.syntax)
+        self.whitespace = settings().value("view/whitespace", False, type=bool)
+        self.whitespace_action.setChecked(self.whitespace)
         if widget is not None:
             self.add_tab(widget)
 
@@ -69,7 +71,10 @@ class CompareWindow(QMainWindow):
         if isinstance(widget, FileDiffView):
             widget.apply_editor_prefs(self.editor_prefs)
             widget.set_line_numbers(self.line_numbers)
-            widget.set_display_actions([self.line_numbers_action, self.syntax_action])
+            widget.set_show_whitespace(self.whitespace)
+            widget.set_display_actions(
+                [self.line_numbers_action, self.whitespace_action, self.syntax_action]
+            )
             widget.set_syntax_highlighting(self.syntax)
             widget.state_changed.connect(self._update_titles)
             widget.saved.connect(lambda _pane, w=widget: self._file_saved(w))
@@ -259,6 +264,9 @@ class CompareWindow(QMainWindow):
         self.line_numbers_action = QAction("Show &Line Numbers", self)
         self.line_numbers_action.setCheckable(True)
         self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
+        self.whitespace_action = QAction("Show &Whitespace", self)
+        self.whitespace_action.setCheckable(True)
+        self.whitespace_action.toggled.connect(self._toggle_whitespace)
         self.syntax_action = QAction("Syntax &Highlighting", self)
         self.syntax_action.setCheckable(True)
         self.syntax_action.toggled.connect(self._toggle_syntax)
@@ -414,6 +422,7 @@ class CompareWindow(QMainWindow):
         changes.addAction(v.action("pull-all-right"))
 
         self.view_menu.addAction(self.line_numbers_action)
+        self.view_menu.addAction(self.whitespace_action)
         self.view_menu.addAction(self.syntax_action)
         self.view_menu.addSeparator()
         self.view_menu.addAction(v.action("previous-pane"))
@@ -494,6 +503,12 @@ class CompareWindow(QMainWindow):
             elif isinstance(w, DirView):
                 w.reload_filters()
         self._rebuild_menus()
+
+    def _toggle_whitespace(self, show: bool) -> None:
+        self.whitespace = show
+        for v in self.views():
+            v.set_show_whitespace(show)
+        settings().setValue("view/whitespace", show)
 
     def _toggle_syntax(self, on: bool) -> None:
         self.syntax = on

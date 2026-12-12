@@ -698,6 +698,13 @@ class FileDiffView(QWidget):
             ed.set_line_numbers(show)
         self.queue_draw()
 
+    def set_show_whitespace(self, show: bool) -> None:
+        for ed in self.editors:
+            ed.set_show_whitespace(show)
+
+    def whitespace_shown(self) -> bool:
+        return self.editors[0].whitespace_shown()
+
     def line_numbers_shown(self) -> bool:
         return self.editors[0].line_numbers_shown()
 
