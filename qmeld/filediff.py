@@ -17,7 +17,7 @@ from qmeld.gutter import ActionGutter, ActionMode
 from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
-from qmeld.model import ComparisonModel
+from qmeld.model import CompareOptions, ComparisonModel
 from qmeld.panestatus import PaneHeader, PaneStatus
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
@@ -46,10 +46,11 @@ class FileDiffView(QWidget):
         infos: list[FileInfo] | None = None,
         auto_merge: bool = False,
         parent=None,
+        options: CompareOptions | None = None,
     ):
         super().__init__(parent)
         n = len(texts)
-        self.model = ComparisonModel(texts, auto_merge=auto_merge)
+        self.model = ComparisonModel(texts, auto_merge=auto_merge, options=options)
         if auto_merge and n == 3:
             self.model.auto_merge_middle()
             texts = self.model.texts
@@ -210,8 +211,23 @@ class FileDiffView(QWidget):
         self.roles = roles
         self._update_labels()
 
+    def compare_options(self) -> CompareOptions:
+        return self.model.options
+
+    def set_compare_options(self, options: CompareOptions) -> None:
+        """What counts as a difference (white space, case, blank lines)."""
+        if options == self.model.options:
+            return
+        self.model.set_options(options)
+        self.update_chunks()
+
     def progress_text(self) -> str:
         """"Change 2 of 8 · 1 conflict", for the toolbar."""
+        text = self._progress_core()
+        note = self.model.options.summary()
+        return f"{text} · {note}" if note else text
+
+    def _progress_core(self) -> str:
         total = self.model.differ.diff_count()
         if total == 0:
             return "No changes"

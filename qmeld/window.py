@@ -6,13 +6,14 @@ import sys
 from functools import partial
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QAction, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
 from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
+from qmeld.model import CompareOptions
 from qmeld.prefsdialog import PreferencesDialog
 from qmeld.vcview import VcView
 from qmeld.vctree import DiffPlan
@@ -91,6 +92,7 @@ class CompareWindow(QMainWindow):
             widget.apply_editor_prefs(self.editor_prefs)
             widget.set_line_numbers(self.line_numbers)
             widget.set_show_whitespace(self.whitespace)
+            widget.set_compare_options(self.compare_options)
             widget.set_display_actions(
                 [self.line_numbers_action, self.whitespace_action, self.syntax_action]
             )
@@ -296,6 +298,31 @@ class CompareWindow(QMainWindow):
         self.whitespace_action = QAction("Show &Whitespace", self)
         self.whitespace_action.setCheckable(True)
         self.whitespace_action.toggled.connect(self._toggle_whitespace)
+        # What counts as a difference between two files.
+        self.space_group = QActionGroup(self)
+        self.space_actions: dict[str, QAction] = {}
+        for mode, text in (
+            ("none", "Compare &White Space"),
+            ("trailing", "Ignore &Trailing White Space"),
+            ("change", "Ignore Changes in the &Amount of White Space"),
+            ("all", "Ignore &All White Space"),
+        ):
+            act = QAction(text, self)
+            act.setCheckable(True)
+            act.setData(mode)
+            self.space_group.addAction(act)
+            self.space_actions[mode] = act
+        self.ignore_case_action = QAction("Ignore &Case", self)
+        self.ignore_case_action.setCheckable(True)
+        self.ignore_blank_action = QAction("Ignore &Blank Lines", self)
+        self.ignore_blank_action.setCheckable(True)
+        saved = settings()
+        mode = saved.value("compare/space", "none", type=str)
+        self.space_actions.get(mode, self.space_actions["none"]).setChecked(True)
+        self.ignore_case_action.setChecked(saved.value("compare/ignore_case", False, type=bool))
+        self.ignore_blank_action.setChecked(saved.value("compare/ignore_blank_lines", False, type=bool))
+        for act in (*self.space_actions.values(), self.ignore_case_action, self.ignore_blank_action):
+            act.toggled.connect(self._compare_options_changed)
         self.syntax_action = QAction("Syntax &Highlighting", self)
         self.syntax_action.setCheckable(True)
         self.syntax_action.toggled.connect(self._toggle_syntax)
@@ -535,6 +562,12 @@ class CompareWindow(QMainWindow):
         self.view_menu.addAction(self.whitespace_action)
         self.view_menu.addAction(self.syntax_action)
         self.view_menu.addSeparator()
+        ignore = self.view_menu.addMenu("&Ignore Differences")
+        ignore.addActions(list(self.space_actions.values()))
+        ignore.addSeparator()
+        ignore.addAction(self.ignore_case_action)
+        ignore.addAction(self.ignore_blank_action)
+        self.view_menu.addSeparator()
         self.view_menu.addAction(v.action("previous-pane"))
         self.view_menu.addAction(v.action("next-pane"))
 
@@ -613,6 +646,24 @@ class CompareWindow(QMainWindow):
             elif isinstance(w, DirView):
                 w.reload_filters()
         self._rebuild_menus()
+
+    @property
+    def compare_options(self) -> CompareOptions:
+        checked = self.space_group.checkedAction()
+        return CompareOptions(
+            space=checked.data() if checked is not None else "none",
+            ignore_case=self.ignore_case_action.isChecked(),
+            ignore_blank_lines=self.ignore_blank_action.isChecked(),
+        )
+
+    def _compare_options_changed(self, _checked: bool = False) -> None:
+        options = self.compare_options
+        s = settings()
+        s.setValue("compare/space", options.space)
+        s.setValue("compare/ignore_case", options.ignore_case)
+        s.setValue("compare/ignore_blank_lines", options.ignore_blank_lines)
+        for v in self.views():
+            v.set_compare_options(options)
 
     def _toggle_whitespace(self, show: bool) -> None:
         self.whitespace = show
