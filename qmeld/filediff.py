@@ -18,6 +18,7 @@ from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import ComparisonModel
+from qmeld.panestatus import ElidedLabel, PaneStatus
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
 PANE_LEFT, PANE_RIGHT = -1, 1
@@ -53,7 +54,8 @@ class FileDiffView(QWidget):
         self.paths: list[str | None] = list(paths) if paths else [None] * n
         self.infos = list(infos) if infos else [FileInfo() for _ in range(n)]
         self.editors = [DiffEditor(self) for _ in texts]
-        self.labels = [QLabel(self) for _ in texts]
+        self.labels = [ElidedLabel(self) for _ in texts]
+        self.statuses = [PaneStatus(self) for _ in texts]
         self.focus_pane = 0
         #: Pane captions and tab title to show instead of the file names.
         self.label_overrides: list[str | None] = [None] * n
@@ -93,11 +95,13 @@ class FileDiffView(QWidget):
             ed.scrolled.connect(partial(self._sync_vscroll, i))
             ed.scrolled.connect(self.queue_draw)
             ed.cursorPositionChanged.connect(self._update_cursor_chunk)
+            ed.cursorPositionChanged.connect(partial(self._update_position, i))
             ed.focused.connect(partial(self._set_focus_pane, i))
             ed.inline_provider = partial(self.inline_segments, i)
             self.labels[i].setContentsMargins(4, 2, 4, 2)
             layout.addWidget(self.labels[i], 0, col)
             layout.addWidget(ed, 1, col)
+            layout.addWidget(self.statuses[i], 2, col)
             layout.setColumnStretch(col, 1)
             layout.addWidget(self.chunkmaps[i], 1, col + 1)
             col += 2
@@ -112,7 +116,7 @@ class FileDiffView(QWidget):
                 self.gutters += [forward, backward]
                 self.linkmaps.append(link)
         self.findbar = FindBar(self)
-        layout.addWidget(self.findbar, 2, 0, 1, col)
+        layout.addWidget(self.findbar, 3, 0, 1, col)
         self.findbar.find_requested.connect(self._find)
         self.findbar.pattern_edited.connect(lambda: self._find(True, incremental=True))
         self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
@@ -175,11 +179,24 @@ class FileDiffView(QWidget):
     def _update_labels(self) -> None:
         for i, label in enumerate(self.labels):
             name = self.paths[i]
-            text = self.label_overrides[i] or (os.path.basename(name) if name else "<unnamed>")
+            text = self.label_overrides[i] or (os.path.normpath(name) if name else "<unnamed>")
             if self.is_modified(i):
                 text += " *"
             label.setText(text)
             label.setToolTip(name or "")
+            lexer = syntax.lexer_for(name)
+            self.statuses[i].set_file(
+                self.infos[i].encoding, self.infos[i].eol, lexer.name if lexer else "Plain Text"
+            )
+
+    def _update_position(self, pane: int) -> None:
+        cur = self.editors[pane].textCursor()
+        self.statuses[pane].set_position(cur.blockNumber() + 1, cur.positionInBlock() + 1)
+
+    def set_display_actions(self, actions: list[QAction]) -> None:
+        """What the Display button of each pane offers (shared with the menus)."""
+        for status in self.statuses:
+            status.set_display_actions(actions)
 
     def update_chunks(self) -> None:
         differ = self.model.differ

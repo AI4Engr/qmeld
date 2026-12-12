@@ -1,0 +1,61 @@
+from PySide6.QtGui import QTextCursor
+
+from qmeld.fileio import FileInfo
+from qmeld.filediff import FileDiffView
+from qmeld.panestatus import encoding_name
+from qmeld.window import CompareWindow
+
+
+def make(tmp_path, qtbot):
+    a, b = tmp_path / "one.py", tmp_path / "two.txt"
+    a.write_text("x = 1\ny = 2\n")
+    b.write_text("x = 1\ny = 3\n")
+    v = FileDiffView(
+        ["x = 1\ny = 2\n", "x = 1\ny = 3\n"],
+        [str(a), str(b)],
+        [FileInfo("utf-8"), FileInfo("gbk", "\r\n")],
+    )
+    qtbot.addWidget(v)
+    return v
+
+
+def test_each_pane_shows_encoding_and_language(qtbot, tmp_path):
+    v = make(tmp_path, qtbot)
+    assert v.statuses[0].encoding.text() == "Unicode (UTF-8)"
+    assert v.statuses[1].encoding.text() == "Chinese Simplified (GBK)"
+    assert "CRLF" in v.statuses[1].encoding.toolTip()
+    assert v.statuses[0].language.text() == "Python"
+    assert v.statuses[1].language.text() == "Plain Text"
+
+
+def test_cursor_position_is_per_pane(qtbot, tmp_path):
+    v = make(tmp_path, qtbot)
+    ed = v.editors[0]
+    cur = ed.textCursor()
+    cur.setPosition(ed.document().findBlockByNumber(1).position() + 3)
+    ed.setTextCursor(cur)
+    assert v.statuses[0].position.text() == "Ln 2, Col 4"
+    assert v.statuses[1].position.text() == "Ln 1, Col 1"
+
+
+def test_caption_is_the_full_path_and_shrinks(qtbot, tmp_path):
+    v = make(tmp_path, qtbot)
+    assert v.labels[0].text().endswith("one.py") and len(v.labels[0].text()) > len("one.py")
+    v.labels[0].setText("C:\\" + "very-long-directory-name\\" * 30 + "file.py")
+    assert v.labels[0].minimumSizeHint().width() == 0  # cannot force the pane wider
+
+
+def test_display_menu_offers_the_window_toggles(qtbot, tmp_path):
+    v = make(tmp_path, qtbot)
+    w = CompareWindow(v)
+    qtbot.addWidget(w)
+    texts = [a.text().replace("&", "") for a in v.statuses[0].menu.actions()]
+    assert texts == ["Show Line Numbers", "Syntax Highlighting"]
+    v.statuses[0].menu.actions()[0].trigger()
+    assert v.line_numbers_shown()
+
+
+def test_encoding_names():
+    assert encoding_name("utf-8") == "Unicode (UTF-8)"
+    assert encoding_name("UTF_8") == "Unicode (UTF-8)"
+    assert encoding_name("koi8-r") == "KOI8-R"

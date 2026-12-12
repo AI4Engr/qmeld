@@ -68,6 +68,7 @@ class CompareWindow(QMainWindow):
         if isinstance(widget, FileDiffView):
             widget.apply_editor_prefs(self.editor_prefs)
             widget.set_line_numbers(self.line_numbers)
+            widget.set_display_actions([self.line_numbers_action, self.syntax_action])
             widget.set_syntax_highlighting(self.syntax)
             widget.state_changed.connect(self._update_titles)
             widget.saved.connect(lambda _pane, w=widget: self._file_saved(w))
