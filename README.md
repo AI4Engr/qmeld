@@ -6,12 +6,12 @@ pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
 
 Status: two- and three-way file comparison and merge, with character-level
 highlighting inside changed lines, find, go to line and optional line
-numbers. Two- and three-way folder comparison (with Meld's name filters and
+numbers and syntax highlighting (Pygments, chosen by file name; View >
+Syntax Highlighting turns it off). Two- and three-way folder comparison (with Meld's name filters and
 status filters, ignore case, text filters) opens files in tabs and can copy
 to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
 trash). Alt+Up / Alt+Down jump between differing rows; the filter and
-comparison options are remembered between runs. The version-control view, syntax highlighting, smooth (pixel)
-scrolling and a preferences dialog are not done yet.
+comparison options are remembered between runs. The version-control view, smooth (pixel) scrolling and a preferences dialog are not done yet.
 
 ## Install and run
 
@@ -22,7 +22,7 @@ scrolling and a preferences dialog are not done yet.
     qmeld dirA dirB [dirC]              # folder comparison; Enter opens a file in a tab
     qmeld dir file                      # compares the file with its namesake in dir
 
-Needs Python 3.10+ and PySide6.
+Needs Python 3.10+, PySide6 and Pygments.
 
 ## Keys
 

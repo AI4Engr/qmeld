@@ -14,6 +14,7 @@ from qmeld.editor import DiffEditor
 from qmeld.fileio import FileInfo, save_file
 from qmeld.findbar import FindBar
 from qmeld.gutter import ActionGutter, ActionMode
+from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import ComparisonModel
@@ -51,6 +52,8 @@ class FileDiffView(QWidget):
         self.editors = [DiffEditor(self) for _ in texts]
         self.labels = [QLabel(self) for _ in texts]
         self.focus_pane = 0
+        self.highlighters: list[syntax.SyntaxHighlighter | None] = [None] * n
+        self._syntax = False
         #: Panes written to disk at least once.
         self.saved_panes: set[int] = set()
         #: Times an edit could not be applied incrementally (should stay 0).
@@ -112,6 +115,25 @@ class FileDiffView(QWidget):
         self.update_chunks()
         if app := QApplication.instance():
             app.installEventFilter(self)
+
+    # -- syntax highlighting ------------------------------------------------
+
+    def syntax_enabled(self) -> bool:
+        return self._syntax
+
+    def set_syntax_highlighting(self, enabled: bool) -> None:
+        """Highlight each pane by the language of its file name."""
+        self._syntax = enabled
+        for i, ed in enumerate(self.editors):
+            old = self.highlighters[i]
+            if old is not None:
+                old.setDocument(None)
+                old.deleteLater()
+                self.highlighters[i] = None
+            lexer = syntax.lexer_for(self.paths[i]) if enabled else None
+            if lexer is not None:
+                dark = theme.is_dark(ed.palette().base().color())
+                self.highlighters[i] = syntax.SyntaxHighlighter(ed.document(), lexer, dark)
 
     # -- basic state --------------------------------------------------------
 
@@ -543,11 +565,14 @@ class FileDiffView(QWidget):
             return False
         ed = self.editors[pane]
         save_file(path, ed.text(), self.infos[pane])
+        renamed = path != self.paths[pane]
         self.paths[pane] = path
         self.saved_panes.add(pane)
         ed.document().setModified(False)
         self._update_labels()
         self.state_changed.emit()
+        if renamed and self._syntax:
+            self.set_syntax_highlighting(True)
         self.saved.emit(pane)
         return True
 

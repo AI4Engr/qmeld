@@ -36,6 +36,8 @@ class CompareWindow(QMainWindow):
         self._make_menus()
         self.line_numbers = settings().value("view/line_numbers", False, type=bool)
         self.line_numbers_action.setChecked(self.line_numbers)
+        self.syntax = settings().value("view/syntax_highlighting", True, type=bool)
+        self.syntax_action.setChecked(self.syntax)
         if widget is not None:
             self.add_tab(widget)
 
@@ -56,6 +58,7 @@ class CompareWindow(QMainWindow):
     def add_tab(self, widget: QWidget) -> int:
         if isinstance(widget, FileDiffView):
             widget.set_line_numbers(self.line_numbers)
+            widget.set_syntax_highlighting(self.syntax)
             widget.state_changed.connect(self._update_titles)
             widget.saved.connect(lambda _pane, w=widget: self._file_saved(w))
         elif isinstance(widget, DirView):
@@ -161,6 +164,9 @@ class CompareWindow(QMainWindow):
         self.line_numbers_action = QAction("Show &Line Numbers", self)
         self.line_numbers_action.setCheckable(True)
         self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
+        self.syntax_action = QAction("Syntax &Highlighting", self)
+        self.syntax_action.setCheckable(True)
+        self.syntax_action.toggled.connect(self._toggle_syntax)
 
     def _rebuild_menus(self) -> None:
         w = self.tabs.currentWidget()
@@ -216,6 +222,7 @@ class CompareWindow(QMainWindow):
         changes.addAction(v.action("pull-all-right"))
 
         self.view_menu.addAction(self.line_numbers_action)
+        self.view_menu.addAction(self.syntax_action)
         self.view_menu.addSeparator()
         self.view_menu.addAction(v.action("previous-pane"))
         self.view_menu.addAction(v.action("next-pane"))
@@ -258,6 +265,12 @@ class CompareWindow(QMainWindow):
         for v in self.views():
             v.set_line_numbers(show)
         settings().setValue("view/line_numbers", show)
+
+    def _toggle_syntax(self, on: bool) -> None:
+        self.syntax = on
+        for v in self.views():
+            v.set_syntax_highlighting(on)
+        settings().setValue("view/syntax_highlighting", on)
 
     # -- titles -------------------------------------------------------------
 
