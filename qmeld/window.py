@@ -710,7 +710,7 @@ class CompareWindow(QMainWindow):
             else:
                 self.edit_menu.addAction(act)
         self.edit_menu.addSeparator()
-        for name in ("find", "find-next", "find-previous", "go-to-line"):
+        for name in ("find", "replace", "find-next", "find-previous", "go-to-line"):
             self.edit_menu.addAction(v.action(name))
 
         changes = self.changes_menu

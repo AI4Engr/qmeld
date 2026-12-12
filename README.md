@@ -25,7 +25,8 @@ change summary in the toolbar.*
   has the cursor
 - In a three-way merge, changes you have already taken from a side or edited
   fade, so what is left to decide keeps its colour
-- Next/previous change and conflict, find, go to line
+- Next/previous change and conflict, find and replace (match case, whole word,
+  regular expressions with group references; Replace All is one undo step), go to line
 - Overview map beside each pane: every change at its place in the whole file,
   the visible part, the current change outlined, open conflicts in a stronger
   colour. Click a mark to go to that change, drag between marks to scroll;
@@ -179,6 +180,7 @@ Where programs such as `qmeld.exe` may not be run, use `python -m qmeld` (or
 | Alt+PgDown, Alt+PgUp | Next, previous pane |
 | Ctrl+S, Ctrl+Shift+L | Save, save all |
 | Ctrl+F, Ctrl+G or F3, Ctrl+Shift+G or Shift+F3 | Find, find next, find previous (Esc closes the bar) |
+| Ctrl+H | Find and replace (in the focused pane) |
 | Ctrl+I | Go to line |
 
 On the buttons between the panes, hold Shift to delete instead of replace, or

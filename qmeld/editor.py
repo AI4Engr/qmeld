@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from bisect import bisect_left, bisect_right
 
 from PySide6.QtCore import (
@@ -404,6 +405,94 @@ class DiffEditor(QPlainTextEdit):
         self.setTextCursor(found)
         self.ensureCursorVisible()
         return True, wrapped
+
+    @staticmethod
+    def _query(pattern: str, match_case: bool, whole_word: bool, regex: bool):
+        """What ``QTextDocument.find`` takes for these options, and its flags."""
+        flags = QTextDocument.FindFlag(0)
+        if match_case:
+            flags |= QTextDocument.FindFlag.FindCaseSensitively
+        if not regex:
+            if whole_word:
+                flags |= QTextDocument.FindFlag.FindWholeWords
+            return pattern, flags
+        body = rf"\b(?:{pattern})\b" if whole_word else pattern
+        opts = (
+            QRegularExpression.PatternOption.NoPatternOption
+            if match_case
+            else QRegularExpression.PatternOption.CaseInsensitiveOption
+        )
+        query = QRegularExpression(body, opts)
+        if not query.isValid():
+            raise ValueError(query.errorString())
+        return query, flags
+
+    @staticmethod
+    def _replacement(matched: str, pattern: str, replacement: str, match_case: bool, whole_word: bool, regex: bool) -> str:
+        """The text that replaces ``matched``: the replacement as written, or for
+        a regular expression with ``\1`` and the like filled in. (The pattern is
+        matched again against the matched text alone, so look-around that needs
+        the text around it does not see it; the replacement is then used as is.)"""
+        if not regex:
+            return replacement
+        body = rf"\b(?:{pattern})\b" if whole_word else pattern
+        try:
+            m = re.fullmatch(body, matched, 0 if match_case else re.IGNORECASE)
+            return m.expand(replacement) if m else replacement
+        except re.error as err:
+            raise ValueError(str(err)) from err
+
+    def replace_selection(
+        self, pattern: str, replacement: str, *, match_case=False, whole_word=False, regex=False
+    ) -> bool:
+        """Replace the selected text if it is a match of ``pattern``."""
+        cursor = self.textCursor()
+        if not pattern or not cursor.hasSelection() or self.isReadOnly():
+            return False
+        query, flags = self._query(pattern, match_case, whole_word, regex)
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        probe = QTextCursor(self.document())
+        probe.setPosition(start)
+        found = self.document().find(query, probe, flags)
+        if found.isNull() or found.selectionStart() != start or found.selectionEnd() != end:
+            return False
+        text = self._replacement(found.selectedText(), pattern, replacement, match_case, whole_word, regex)
+        cursor.insertText(text)
+        return True
+
+    def replace_all(
+        self, pattern: str, replacement: str, *, match_case=False, whole_word=False, regex=False
+    ) -> int:
+        """Replace every match, as one undo step. Returns how many."""
+        if not pattern or self.isReadOnly():
+            return 0
+        query, flags = self._query(pattern, match_case, whole_word, regex)
+        doc = self.document()
+        spans: list[tuple[int, int, str]] = []
+        at = QTextCursor(doc)
+        while True:
+            found = doc.find(query, at, flags)
+            if found.isNull():
+                break
+            start, end = found.selectionStart(), found.selectionEnd()
+            if end > start:
+                text = self._replacement(found.selectedText(), pattern, replacement, match_case, whole_word, regex)
+                spans.append((start, end, text))
+                at = found
+            elif end < doc.characterCount() - 1:  # an empty match (``x*``): not worth replacing
+                at.setPosition(end + 1)
+            else:
+                break
+        if not spans:
+            return 0
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+        for start, end, text in reversed(spans):  # from the end, so positions stay valid
+            edit.setPosition(start)
+            edit.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            edit.insertText(text)
+        edit.endEditBlock()
+        return len(spans)
 
     def set_chunks(self, chunks, dimmed=()) -> None:
         """``chunks``: sorted, non-overlapping, in this pane's line numbers.

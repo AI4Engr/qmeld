@@ -142,6 +142,8 @@ class FileDiffView(QWidget):
         self.findbar.find_requested.connect(self._find)
         self.findbar.pattern_edited.connect(lambda: self._find(True, incremental=True))
         self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
+        self.findbar.replace_requested.connect(self.replace_current)
+        self.findbar.replace_all_requested.connect(self.replace_all_matches)
         self._update_labels()
         self._make_actions()
         for i, status in enumerate(self.statuses):
@@ -1081,10 +1083,56 @@ class FileDiffView(QWidget):
 
     # -- find, go to line, line numbers -------------------------------------
 
-    def open_find(self) -> None:
+    def open_find(self, replace: bool = False) -> None:
         sel = self.editors[self.focus_pane].textCursor().selectedText()
         initial = sel if sel and PARAGRAPH_SEP not in sel and len(sel) < 100 else ""
-        self.findbar.open_bar(initial)
+        self.findbar.set_replace_enabled(not self.editors[self.focus_pane].isReadOnly())
+        self.findbar.open_bar(initial, replace=replace)
+
+    def open_replace(self) -> None:
+        self.open_find(replace=True)
+
+    def _replace_args(self) -> tuple[str, str, dict] | None:
+        bar = self.findbar
+        ed = self.editors[self.focus_pane]
+        if not bar.pattern():
+            return None
+        if ed.isReadOnly():
+            bar.set_status("This pane is read only", error=True)
+            return None
+        return bar.pattern(), bar.replace_text(), bar.options()
+
+    def replace_current(self) -> None:
+        """Replace the selected match and move on to the next one. With no match
+        selected, it only finds the next."""
+        args = self._replace_args()
+        if args is None:
+            return
+        ed = self.editors[self.focus_pane]
+        try:
+            replaced = ed.replace_selection(args[0], args[1], **args[2])
+        except ValueError as e:
+            self.findbar.set_status(f"Invalid regex: {e}", error=True)
+            return
+        self._find(True)
+        if replaced and self.findbar.status.text() == "Not found":
+            self.findbar.set_status("Replaced; no more matches")
+
+    def replace_all_matches(self) -> int:
+        args = self._replace_args()
+        if args is None:
+            return 0
+        ed = self.editors[self.focus_pane]
+        try:
+            count = ed.replace_all(args[0], args[1], **args[2])
+        except ValueError as e:
+            self.findbar.set_status(f"Invalid regex: {e}", error=True)
+            return 0
+        self.findbar.set_status(
+            f"Replaced {count} match{'es' if count != 1 else ''}" if count else "Not found",
+            error=not count,
+        )
+        return count
 
     def _find(self, forward: bool = True, incremental: bool = False) -> None:
         pattern = self.findbar.pattern()
@@ -1172,6 +1220,7 @@ class FileDiffView(QWidget):
             ("save", "&Save", ("Ctrl+S",), lambda: self.save(self.focus_pane)),
             ("save-all", "Save A&ll", ("Ctrl+Shift+L",), self.save_all),
             ("find", "&Find…", ("Ctrl+F",), self.open_find),
+            ("replace", "&Replace…", ("Ctrl+H",), self.open_replace),
             ("find-next", "Find &Next", ("Ctrl+G", "F3"), self.find_next),
             ("find-previous", "Find &Previous", ("Ctrl+Shift+G", "Shift+F3"), self.find_previous),
             ("go-to-line", "&Go to Line…", ("Ctrl+I",), self.ask_goto_line),
