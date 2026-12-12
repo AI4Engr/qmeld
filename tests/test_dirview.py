@@ -697,3 +697,34 @@ def test_three_way_summary_names_the_panes(qtbot, tmp_path):
     )
     text = v.summary_text()
     assert text.startswith("3 files") and "1 left only" in text and "1 middle only" in text
+
+
+def test_copying_over_a_newer_file_asks_first(qtbot, tmp_path, monkeypatch):
+    import os
+    import time
+
+    roots = make(tmp_path, *TREES)
+    src, dst = tmp_path / "d0" / "mod.txt", tmp_path / "d1" / "mod.txt"
+    now = time.time()
+    os.utime(src, (now - 3600, now - 3600))  # the source is older
+    os.utime(dst, (now, now))
+    v = shown(qtbot, roots)
+    focus(v, 0)
+    v.select_node(v.comparison.find("mod.txt"))
+    asked = refuse_dialogs(monkeypatch, answer=False)
+    v.copy_selected(1)
+    assert asked and "newer" in asked[0][0] and dst.read_text() == "22"  # declined: untouched
+    asked.clear()
+    refuse_dialogs(monkeypatch, answer=True)
+    v.copy_selected(1)
+    assert dst.read_text() == "1"
+
+
+def test_copying_over_an_older_file_does_not_ask(qtbot, tmp_path, monkeypatch):
+    roots = make(tmp_path, *TREES)  # written in order: the destination is not older, but within 2 s
+    v = shown(qtbot, roots)
+    focus(v, 0)
+    v.select_node(v.comparison.find("mod.txt"))
+    asked = refuse_dialogs(monkeypatch)
+    v.copy_selected(1)
+    assert not asked

@@ -105,11 +105,14 @@ Then run `git mergetool`. The window shows `$LOCAL` on the left, the result in
 the middle (starting from `$BASE`) and `$REMOTE` on the right.
 
 The exit status is 0 if the result pane was saved at least once, and 1 if it
-never was; Git, with `trustExitCode`, then treats the merge as failed. **This
-only says the file was saved, not that the conflicts are resolved.** qmeld does
-not check for leftover conflicts or `(??)` markers, and it does not notice edits
-made after the last save, so look the result over before saving. (Exit status 2
-means a file could not be read.)
+never was; Git, with `trustExitCode`, then treats the merge as failed. Saving
+does not by itself mean the conflicts are settled, so when you close the window
+after saving a result that still has unresolved conflicts (conflicts whose text
+in the result is still the base text, or lines marked `(??)`), qmeld asks:
+*Keep Editing*, *Mark as Merged* (exit status 0) or *Leave Unresolved* (exit
+status 1). The toolbar summary shows the count ("1 unresolved conflict"). qmeld
+does not notice edits made after the last save. Exit status 2 means a file
+could not be read.
 
 ### As the diff tool
 

@@ -695,6 +695,13 @@ class DirView(QWidget):
                     misc.copytree(src.path, dst.path)
                     need_refresh = True
                 else:
+                    if dst.exists and not dst.is_dir and dst.mtime > src.mtime + 2 and not self._confirm(
+                        f"Overwrite a newer “{os.path.basename(dst.path)}”?",
+                        f"The copy in “{os.path.dirname(dst.path)}” is newer than the one being "
+                        "copied over it. Its changes will be lost.",
+                        "&Overwrite",
+                    ):
+                        continue
                     parent = os.path.dirname(dst.path)
                     if not os.path.isdir(parent):
                         os.makedirs(parent)

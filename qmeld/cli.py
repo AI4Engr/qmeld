@@ -116,7 +116,7 @@ def exit_code(view) -> int:
     from qmeld.filediff import FileDiffView
 
 
-    if isinstance(view, FileDiffView) and view.num_panes == 3 and not view.merge_saved():
+    if isinstance(view, FileDiffView) and view.num_panes == 3 and (not view.merge_saved() or view.merge_abandoned):
         return 1
     return 0
 

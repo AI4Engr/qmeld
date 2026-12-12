@@ -73,6 +73,8 @@ class FileDiffView(QWidget):
         self._syncing = False
         #: Names of the panes in a merge (Local, Result, Remote), or None.
         self.roles: list[str] | None = None
+        #: The user closed the merge with conflicts left and asked for a failure status.
+        self.merge_abandoned = False
         self._read_only: set[int] = set()
 
         self._chunk_timer = QTimer(self)
@@ -135,6 +137,7 @@ class FileDiffView(QWidget):
             self.set_read_only([0, 2])
             self.editors[1].document().setModified(True)
         self.update_chunks()
+        self._remember_conflicts()
         if app := QApplication.instance():
             app.installEventFilter(self)
 
@@ -233,9 +236,9 @@ class FileDiffView(QWidget):
             return "No changes"
         cur = self.cursor_chunk
         text = f"Change {cur + 1} of {total}" if cur is not None else f"{total} changes"
-        conflicts = len(self.model.differ.conflicts)
+        conflicts = self.unresolved_count()
         if conflicts:
-            text += f" · {conflicts} conflict{'s' if conflicts != 1 else ''}"
+            text += f" · {conflicts} unresolved conflict{'s' if conflicts != 1 else ''}"
         return text
 
     def _update_position(self, pane: int) -> None:
@@ -657,6 +660,40 @@ class FileDiffView(QWidget):
             self.set_roles(["Local", "Result", "Remote"])
         self._update_labels()
         self.state_changed.emit()
+
+    def _conflict_text(self, index: int) -> tuple[str, ...] | None:
+        chunk = self.model.pane_chunk(index, 1)
+        if chunk is None:
+            return None
+        return tuple(self.model.lines[1][chunk.start_a : chunk.end_a])
+
+    def _remember_conflicts(self) -> None:
+        """Note what the result held where the two sides conflicted at the start.
+
+        Meld calls a change a conflict whenever both sides differ from the
+        result, which stays true after the user has settled it by hand, so the
+        engine alone cannot say what is still open.
+        """
+        self._open_conflicts: set[tuple[str, ...]] = set()
+        if self.num_panes == 3 and not self.model.auto_merge:
+            for index in self.model.differ.conflicts:
+                text = self._conflict_text(index)
+                if text is not None:
+                    self._open_conflicts.add(text)
+
+    def unresolved_count(self) -> int:
+        """Conflicts the result has not settled yet: those whose text in the
+        result is still what it was when the comparison opened, plus lines an
+        automatic merge marked ``(??)``. Zero for anything but a three-way merge."""
+        if self.num_panes != 3:
+            return 0
+        marked = sum(1 for line in self.model.lines[1] if line.startswith("(??)"))
+        open_now = sum(
+            1
+            for index in self.model.differ.conflicts
+            if self._conflict_text(index) in self._open_conflicts
+        )
+        return open_now + marked
 
     def merge_saved(self) -> bool:
         """Whether the merge result (middle pane of a 3-way) was ever saved."""

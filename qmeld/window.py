@@ -299,7 +299,7 @@ class CompareWindow(QMainWindow):
     def close_tab(self, index: int) -> bool:
         widget = self.tabs.widget(index)
         if isinstance(widget, FileDiffView):
-            if not self._confirm_discard(widget):
+            if not self._confirm_discard(widget) or not self._confirm_unresolved(widget):
                 return False
             self._offer_to_resolve(widget)
         if self.tabs.count() == 1:
@@ -811,6 +811,36 @@ class CompareWindow(QMainWindow):
 
     # -- closing ------------------------------------------------------------
 
+    def _confirm_unresolved(self, view: FileDiffView) -> bool:
+        """A merge result was saved with conflicts left in it. False: keep editing.
+
+        "Mark as merged" keeps the usual status (0, as the result was saved);
+        "Leave unresolved" makes qmeld exit with 1 so Git does not take the
+        file as resolved.
+        """
+        count = view.unresolved_count()
+        if not (view.merge_saved() and count):
+            return True
+        self.tabs.setCurrentWidget(view)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Unresolved conflicts")
+        box.setText(f"The merge result still has {count} unresolved conflict{'s' if count != 1 else ''}.")
+        box.setInformativeText(
+            "A tool that started qmeld (such as git mergetool) will take the saved file "
+            "as merged unless you choose Leave Unresolved."
+        )
+        keep = box.addButton("&Keep Editing", QMessageBox.ButtonRole.RejectRole)
+        merged = box.addButton("Mark as &Merged", QMessageBox.ButtonRole.AcceptRole)
+        leave = box.addButton("&Leave Unresolved", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(keep)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is leave:
+            view.merge_abandoned = True
+            return True
+        return clicked is merged
+
     def _confirm_discard(self, view: FileDiffView) -> bool:
         """Ask what to do with unsaved changes; False means keep the tab."""
         if not view.is_modified():
@@ -836,7 +866,7 @@ class CompareWindow(QMainWindow):
         return True
 
     def closeEvent(self, event) -> None:
-        if all(self._confirm_discard(v) for v in self.views()):
+        if all(self._confirm_discard(v) and self._confirm_unresolved(v) for v in self.views()):
             for view in list(self._vc_plans):
                 self._offer_to_resolve(view, now=True)
                 self._forget_view(view)
