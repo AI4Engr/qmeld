@@ -59,6 +59,16 @@ can trust it:
     git config mergetool.qmeld.trustExitCode true
     git config mergetool.qmeld.cmd 'qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'
 
+### As the diff tool
+
+    git config diff.tool qmeld
+    git config difftool.prompt false
+    git config difftool.qmeld.cmd 'qmeld "$LOCAL" "$REMOTE"'
+
+then `git difftool` (Git calls qmeld once per changed file). To browse the changes of the repository you are in,
+run `qmeld .` (or `qmeld path/to/repo`): the version control view lists them,
+and a double click opens a file against HEAD.
+
 ## Tests
 
     pip install -e .[test]
