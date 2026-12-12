@@ -728,3 +728,21 @@ def test_copying_over_an_older_file_does_not_ask(qtbot, tmp_path, monkeypatch):
     asked = refuse_dialogs(monkeypatch)
     v.copy_selected(1)
     assert not asked
+
+
+def test_next_change_skips_files_that_differ_only_in_filtered_text(qtbot, tmp_path):
+    """Meld issue #105: with a text filter on, a file whose only difference is
+    filtered out is not a change to stop at."""
+    trees = (
+        {"a.py": "x = 1  # old\n", "b.py": "y = 1\n"},
+        {"a.py": "x = 1  # new\n", "b.py": "y = 2\n"},
+    )
+    v = shown(qtbot, make(tmp_path, *trees))
+    for f in v.options.text_filters:
+        f.active = f.label == "Script Comment"
+    v.refresh()
+    v.scan_now()
+    seen = []
+    while v.goto_change(1):
+        seen.append(v.current_node().relative_path())
+    assert seen == ["b.py"]
