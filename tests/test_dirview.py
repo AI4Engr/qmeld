@@ -517,3 +517,82 @@ def test_shortcuts_do_not_clash_with_the_file_view(qtbot, tmp_path):
     # Alt+Left means push in a file tab and copy in a folder tab, never both
     # in the same widget tree.
     assert len(keys["Alt+Left"]) == 2
+
+
+# -- change navigation and saved options ----------------------------------------
+
+
+NAV = (
+    {"a.txt": "1", "b/same.txt": "s", "b/diff.txt": "1", "c.txt": "same", "z.txt": "1"},
+    {"a.txt": "2", "b/same.txt": "s", "b/diff.txt": "2", "c.txt": "same", "z.txt": "2"},
+)
+
+
+def test_next_and_previous_change(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV))
+    seen = []
+    while v.goto_change(1):
+        seen.append(v.current_node().relative_path())
+    assert seen == ["b/diff.txt", "a.txt", "z.txt"]  # display order: folders first
+    assert v.goto_change(-1)
+    assert v.current_node().relative_path() == "a.txt"
+    assert v.goto_change(-1) and v.current_node().relative_path() == "b/diff.txt"
+    assert not v.goto_change(-1)
+
+
+def test_next_change_opens_collapsed_folders(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV))
+    v.collapse_all()
+    assert not v.is_expanded(v.comparison.find("b"))
+    v.goto_change(1)
+    assert v.current_node().relative_path() == "b/diff.txt"
+    assert v.is_expanded(v.comparison.find("b"))
+
+
+def test_change_navigation_actions_and_keys(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV))
+    v.action("next-change").trigger()
+    assert v.current_node().relative_path() == "b/diff.txt"
+    v.action("previous-change").trigger()  # nothing before it
+    assert v.current_node().relative_path() == "b/diff.txt"
+
+
+def test_no_changes_means_nowhere_to_go(qtbot, tmp_path):
+    same = {"a": "1"}
+    v = shown(qtbot, make(tmp_path, same, same))
+    assert not v.goto_change(1)
+
+
+def test_options_are_saved_and_restored(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV))
+    v.action("show-same").setChecked(False)
+    v.action("ignore-case").setChecked(True)
+    next(a for a in v.name_filter_actions if a.text() == "Binaries").setChecked(False)
+    next(a for a in v.text_filter_actions if a.text() == "Script Comment").setChecked(True)
+
+    v2 = DirView(v.roots)
+    qtbot.addWidget(v2)
+    assert not v2.action("show-same").isChecked()
+    assert v2.action("show-modified").isChecked()
+    assert v2.action("ignore-case").isChecked()
+    assert not next(a for a in v2.name_filter_actions if a.text() == "Binaries").isChecked()
+    assert next(a for a in v2.name_filter_actions if a.text() == "Backups").isChecked()
+    assert next(a for a in v2.text_filter_actions if a.text() == "Script Comment").isChecked()
+    assert not next(a for a in v2.text_filter_actions if a.text() == "C Comment").isChecked()
+
+
+def test_explicit_options_are_not_saved(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV), options=ScanOptions())
+    v.action("ignore-case").setChecked(True)
+    v2 = DirView(v.roots)
+    qtbot.addWidget(v2)
+    assert not v2.action("ignore-case").isChecked()
+
+
+def test_turning_every_status_off_is_remembered(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *NAV))
+    for k in ("same", "modified", "new"):
+        v.action(f"show-{k}").setChecked(False)
+    v2 = DirView(v.roots)
+    qtbot.addWidget(v2)
+    assert not any(v2.action(f"show-{k}").isChecked() for k in ("same", "modified", "new"))

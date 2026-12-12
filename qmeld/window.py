@@ -3,21 +3,13 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QSettings
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget, QWidget
 
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.fileio import FileInfo, load_file, looks_binary
-
-
-def settings() -> QSettings:
-    # Explicit INI format: the same on every platform, and tests can redirect
-    # it with QSettings.setPath().
-    return QSettings(
-        QSettings.Format.IniFormat, QSettings.Scope.UserScope, "qmeld", "qmeld"
-    )
+from qmeld.prefs import settings
 
 
 def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
@@ -232,6 +224,9 @@ class CompareWindow(QMainWindow):
         self.file_menu.addAction(d.action("compare"))
         self.file_menu.addAction(d.action("refresh"))
 
+        self.changes_menu.addAction(d.action("previous-change"))
+        self.changes_menu.addAction(d.action("next-change"))
+        self.changes_menu.addSeparator()
         self.changes_menu.addAction(d.action("copy-left"))
         self.changes_menu.addAction(d.action("copy-right"))
         self.changes_menu.addSeparator()

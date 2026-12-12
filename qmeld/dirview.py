@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from qmeld import theme
 from qmeld._vendor.meld import misc
+from qmeld.prefs import load_scan_options, save_scan_options
 from qmeld.dirtree import STATUS_FILTER_STATES, DirComparison, Node, ScanOptions, State
 
 COLUMNS = ("Name", "Size", "Modification time")
@@ -71,7 +72,10 @@ class DirView(QWidget):
         super().__init__(parent)
         self.roots = [os.path.abspath(r) for r in roots]
         self.num_panes = len(roots)
-        self.options = options or ScanOptions()
+        #: Options given by the caller are used as they are; otherwise the saved
+        #: ones are used, and changes are saved.
+        self._persist = options is None
+        self.options = options or load_scan_options()
         self.comparison: DirComparison | None = None
         self.focus_pane = 0
         self.scanning = False
@@ -167,6 +171,8 @@ class DirView(QWidget):
 
         add("refresh", "&Refresh", "F5", self.refresh)
         add("compare", "&Compare", "Return", self.activate_selection)
+        add("next-change", "Next Change", "Alt+Down", lambda: self.goto_change(1))
+        add("previous-change", "Previous Change", "Alt+Up", lambda: self.goto_change(-1))
         add("expand-all", "&Expand All", "", self.expand_all)
         add("collapse-all", "Co&llapse All", "", self.collapse_all)
         add("copy-left", "Copy to &Left", "Alt+Left", lambda: self.copy_selected(-1))
@@ -214,7 +220,7 @@ class DirView(QWidget):
 
         def toggled(on: bool) -> None:
             entry.active = on
-            self.refresh()
+            self._options_changed()
 
         act.toggled.connect(toggled)
         return act
@@ -222,7 +228,12 @@ class DirView(QWidget):
     def set_option(self, name: str, value) -> None:
         if getattr(self.options, name) != value:
             setattr(self.options, name, value)
-            self.refresh()
+            self._options_changed()
+
+    def _options_changed(self) -> None:
+        if self._persist:
+            save_scan_options(self.options)
+        self.refresh()
 
     def set_status_filter(self, kind: str, on: bool) -> None:
         """Show or hide rows of one kind: "same", "modified" or "new"."""
@@ -545,6 +556,39 @@ class DirView(QWidget):
         top = self.model.index(0, 0)
         for v in self.views:
             v.setExpanded(top, True)
+
+    def goto_change(self, direction: int) -> bool:
+        """Select the next (1) or previous (-1) row that differs.
+
+        Folders on the way are opened. Returns False if there is none.
+        """
+        if self.comparison is None or self.scanning:
+            return False
+        rows = [
+            n
+            for n in self.comparison.rows()
+            if n.kind == Node.ERROR
+            or (n.kind == Node.ITEM and not n.is_dir and n.state not in (State.NORMAL, State.NOCHANGE))
+        ]
+        current = self.current_node()
+        order = {id(n): i for i, n in enumerate(self.comparison.rows())}
+        here = order.get(id(current), -1 if direction > 0 else len(order))
+        candidates = [n for n in rows if (order[id(n)] - here) * direction > 0]
+        if not candidates:
+            return False
+        target = min(candidates, key=lambda n: abs(order[id(n)] - here))
+        parent = target.parent
+        while parent is not None:
+            index = self.index_for(parent)
+            if index is not None:
+                for v in self.views:
+                    v.setExpanded(index, True)
+            parent = parent.parent
+        self.select_node(target)
+        index = self.index_for(target)
+        if index is not None:
+            self.views[self.focus_pane].scrollTo(index)
+        return True
 
     def activate_selection(self) -> None:
         node = self.current_node()

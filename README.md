@@ -9,7 +9,8 @@ highlighting inside changed lines, find, go to line and optional line
 numbers. Two- and three-way folder comparison (with Meld's name filters and
 status filters, ignore case, text filters) opens files in tabs and can copy
 to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
-trash). The version-control view, syntax highlighting, smooth (pixel)
+trash). Alt+Up / Alt+Down jump between differing rows; the filter and
+comparison options are remembered between runs. The version-control view, syntax highlighting, smooth (pixel)
 scrolling and a preferences dialog are not done yet.
 
 ## Install and run
