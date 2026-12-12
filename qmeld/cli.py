@@ -29,6 +29,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         "see its changes",
     )
     p.add_argument(
+        "--auto-merge",
+        action="store_true",
+        help="merge the three files automatically, marking conflicts with (??)",
+    )
+    p.add_argument(
         "-o", "--output", help="file the middle pane saves to (3-way merge only)"
     )
     args = p.parse_args(argv)
@@ -49,7 +54,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("expected 2 or 3 files or folders, or 1 folder in a repository")
     if args.output and len(args.files) != 3:
         p.error("--output needs three files")
+    if args.auto_merge and len(args.files) != 3:
+        p.error("can't auto-merge less than 3 files")
     dirs = [os.path.isdir(f) for f in args.files]
+    if args.auto_merge and any(dirs):
+        p.error("can't auto-merge directories")
     if any(dirs) and args.output:
         p.error("--output only applies to files")
     if any(dirs) and not all(dirs):
@@ -79,10 +88,14 @@ def build_view(args: argparse.Namespace):
     from qmeld.fileio import load_file
 
     loaded = [load_file(f) for f in args.files]
+    paths = list(args.files)
+    if args.auto_merge and not args.output:
+        paths[1] = None  # the merge result must not overwrite the base file
     view = FileDiffView(
         [text for text, _info in loaded],
-        paths=list(args.files),
+        paths=paths,
         infos=[info for _text, info in loaded],
+        auto_merge=args.auto_merge,
     )
     if args.output:
         # Keep the newline style and encoding of an existing output file (git

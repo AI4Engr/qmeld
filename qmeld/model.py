@@ -38,8 +38,10 @@ def _drain(iterator) -> None:
 
 def compute_differ(lines: list[list[str]], auto_merge: bool = False) -> Differ:
     """Build a fully computed Differ from per-pane line lists."""
+    # Like Meld's view, the AutoMergeDiffer only tracks unresolved lines here;
+    # the resolving itself is done by the Merger (see auto_merge_middle).
     differ: Differ = merge.AutoMergeDiffer() if auto_merge else Differ()
-    differ.auto_merge = auto_merge
+    differ.auto_merge = False
     differ.unresolved = []
     _drain(differ.set_sequences_iter(lines))
     return differ
@@ -154,6 +156,25 @@ class ComparisonModel:
         m.differ = self.differ
         m.texts = self.lines
         return m
+
+    def auto_merge_middle(self) -> None:
+        """Put the 3-way merge into the middle pane, marking conflicts "(??)".
+
+        Meld's ``--auto-merge``: non-conflicting changes from both sides are
+        applied, and each line where they conflict is prefixed with ``(??)``.
+        The differ is then recomputed from the merged text.
+        """
+        assert self.num_panes == 3 and self.auto_merge
+        # A Merger of its own, whose differ also resolves complex conflicts
+        # (auto_merge=True), as in Meld's FileDiff._merge_files.
+        merger = merge.Merger()
+        _drain(merger.initialize(self.lines, self.lines))
+        text = None
+        for text in merger.merge_3_files(True):
+            pass
+        unresolved = list(merger.unresolved)
+        self.set_text(1, text)
+        self.differ.unresolved = unresolved
 
     def merge_all(self) -> str:
         """3-way merge into the middle pane; conflicts keep the base text."""

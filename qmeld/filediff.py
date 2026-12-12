@@ -47,6 +47,9 @@ class FileDiffView(QWidget):
         super().__init__(parent)
         n = len(texts)
         self.model = ComparisonModel(texts, auto_merge=auto_merge)
+        if auto_merge and n == 3:
+            self.model.auto_merge_middle()
+            texts = self.model.texts
         self.paths: list[str | None] = list(paths) if paths else [None] * n
         self.infos = list(infos) if infos else [FileInfo() for _ in range(n)]
         self.editors = [DiffEditor(self) for _ in texts]
@@ -115,6 +118,10 @@ class FileDiffView(QWidget):
         self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
         self._update_labels()
         self._make_actions()
+        if auto_merge and n == 3:
+            # Only the merge result is edited; it differs from any file on disk.
+            self.set_read_only([0, 2])
+            self.editors[1].document().setModified(True)
         self.update_chunks()
         if app := QApplication.instance():
             app.installEventFilter(self)

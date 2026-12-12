@@ -24,6 +24,7 @@ Smooth (pixel) scrolling is not done yet.
     qmeld a.txt b.txt                  # two-way
     qmeld local.txt base.txt remote.txt # three-way, middle pane is the result
     qmeld local base remote -o merged   # middle pane saves to `merged`
+    qmeld --auto-merge local base remote -o merged  # pre-merged; conflicts marked (??)
     qmeld dirA dirB [dirC]              # folder comparison; Enter opens a file in a tab
     qmeld dir file                      # compares the file with its namesake in dir
     qmeld repo                          # changes in a git repository
