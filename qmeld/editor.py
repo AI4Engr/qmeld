@@ -1,11 +1,13 @@
 """Text pane that paints Meld-style diff chunk backgrounds."""
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 
 from PySide6.QtCore import (
     QEasingCurve,
     QPoint,
+    QPointF,
     QRect,
     QRectF,
     QRegularExpression,
@@ -40,16 +42,21 @@ class LineNumberArea(QWidget):
 
 class DiffEditor(QPlainTextEdit):
     focused = Signal()
+    #: Emitted whenever the scroll position changed, by any means.
+    scrolled = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._show_numbers = False
+        self._sub = 0
+        self._pad = 0
+        self._ready = False  # changeEvent fires for setFont() below
         self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         # We paint the base fill ourselves so chunk colours sit under the text.
         self.setBackgroundVisible(False)
         self._numbers = LineNumberArea(self)
         self._numbers.hide()
-        self._show_numbers = False
         self.blockCountChanged.connect(self._update_number_width)
         self.updateRequest.connect(self._scroll_numbers)
         self._starts: list[int] = []
@@ -61,61 +68,162 @@ class DiffEditor(QPlainTextEdit):
         #: for the visible lines, in UTF-16 columns (what Qt uses).
         self.inline_provider = None
 
-        #: Animate mouse wheel scrolling (a text pane scrolls in whole lines,
-        #: so the motion is eased between lines rather than in pixels).
+        #: Ease mouse wheel scrolling.
         self.smooth_scroll = True
-        self._scroll_target: int | None = None
+        #: Pixels the text is shifted up from a whole-line position. Qt scrolls
+        #: this widget in whole lines only; the rest is done by moving the
+        #: viewport up (a negative top margin), so every coordinate seen from
+        #: inside or outside the viewport already includes it.
+        self._setting = False  # we are the ones moving the scroll bar
+        self._scroll_target: float | None = None
         self._scroll_anim = QVariantAnimation(self)
         self._scroll_anim.setDuration(SCROLL_MS)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._scroll_anim.valueChanged.connect(self._scroll_step)
+        self._scroll_anim.valueChanged.connect(lambda v: self.scroll_to_pixel(float(v)))
         self._scroll_anim.finished.connect(self._scroll_done)
-        self._animating = False
-        self.verticalScrollBar().valueChanged.connect(self._scrolled_elsewhere)
+        self.verticalScrollBar().valueChanged.connect(self._bar_changed)
+        self._ready = True
+        self._apply_margins()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if self._ready and event.type() == event.Type.FontChange:
+            self._sub = 0
+            self._apply_margins()
+
+    # -- pixel scrolling ----------------------------------------------------
+
+    def pixel_position(self) -> float:
+        """Scroll position in pixels (whole lines times line height, plus the shift)."""
+        return self.verticalScrollBar().value() * self.line_height() + self._sub
+
+    def view_height(self) -> int:
+        """Height of what is really shown (the viewport is one line taller)."""
+        return max(0, self.viewport().height() - self._pad)
+
+    def pixel_maximum(self) -> float:
+        """Last scroll position: the end of the text at the bottom edge."""
+        lines = self.document().blockCount()
+        return max(0.0, lines * self.line_height() - self.view_height())
+
+    def visible_lines(self) -> float:
+        return self.view_height() / self.line_height()
+
+    def line_position(self) -> float:
+        """Scroll position in lines, fractional."""
+        return self.pixel_position() / self.line_height()
+
+    def scroll_to_pixel(self, pixels: float) -> None:
+        lh = self.line_height()
+        pixels = max(0.0, min(pixels, self.pixel_maximum()))
+        line = int(pixels // lh)
+        sub = int(round(pixels - line * lh))
+        if sub >= lh:
+            line, sub = line + 1, 0
+        top = self.verticalScrollBar().maximum()
+        if line > top:  # the last, partial line of scrolling lives in the shift
+            line, sub = top, min(self._pad, sub + (line - top) * int(round(lh)))
+        if line == self.verticalScrollBar().value() and sub == self._sub:
+            return
+        self._setting = True
+        try:
+            self.verticalScrollBar().setValue(line)
+            self._set_sub(sub)
+        finally:
+            self._setting = False
+        self.scrolled.emit()
+
+    def _set_sub(self, sub: int) -> None:
+        if sub != self._sub:
+            self._sub = sub
+            self._apply_margins()
+            self._numbers.update()
+
+    def _apply_margins(self) -> None:
+        """Shift the viewport up by ``_sub`` pixels, keeping its height constant.
+
+        The viewport is one line taller than what shows; moving its top up
+        moves its bottom up too, so Qt's page size (and with it the scroll
+        range) does not change while we scroll between two whole lines.
+        """
+        width = self.line_number_width() if self._show_numbers else 0
+        self._pad = int(math.ceil(self.line_height()))
+        sub = min(self._sub, self._pad)
+        self.setViewportMargins(width, -sub, 0, -(self._pad - sub))
+
+    def reveal_cursor(self) -> None:
+        """Bring the cursor line fully into what is shown.
+
+        Qt keeps the cursor inside the viewport, which is one line taller than
+        the visible area, so it could stay hidden in the padding below.
+        """
+        if self._ready is False or not self.isVisible():
+            return
+        rect = self.cursorRect()
+        top = rect.top() - self._sub
+        bottom = rect.bottom() + 1 - self._sub
+        height = self.view_height()
+        if bottom > height:
+            self.scroll_to_pixel(self.pixel_position() + bottom - height)
+        elif top < 0:
+            self.scroll_to_pixel(self.pixel_position() + top)
+
+    def setTextCursor(self, cursor) -> None:
+        super().setTextCursor(cursor)
+        self.reveal_cursor()
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        self.reveal_cursor()
+
+    def _bar_changed(self, _value: int) -> None:
+        """The scroll bar moved without us: keys, cursor, dragging, a sync."""
+        if self._setting:
+            return
+        self.stop_scrolling()
+        self._set_sub(0)
+        self.scrolled.emit()
 
     # -- smooth wheel scrolling ---------------------------------------------
 
     def wheelEvent(self, event):
         mods = event.modifiers()
-        if (
-            not self.smooth_scroll
-            or mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
-            or not event.pixelDelta().isNull()  # touchpads already scroll finely
-            or event.angleDelta().y() == 0
-        ):
+        if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
             super().wheelEvent(event)
             return
-        bar = self.verticalScrollBar()
-        lines = -event.angleDelta().y() / 120 * QApplication.wheelScrollLines()
-        base = self._scroll_target if self._scroll_target is not None else bar.value()
-        target = max(bar.minimum(), min(bar.maximum(), round(base + lines)))
+        pixel = event.pixelDelta().y()
+        angle = event.angleDelta().y()
+        if pixel:  # a touchpad: follow the fingers, pixel by pixel
+            self.stop_scrolling()
+            self.scroll_to_pixel(self.pixel_position() - pixel)
+            event.accept()
+            return
+        if angle == 0:
+            super().wheelEvent(event)
+            return
+        lh = self.line_height()
+        delta = -angle / 120 * QApplication.wheelScrollLines() * lh
+        if not self.smooth_scroll:
+            self.scroll_to_pixel(round(self.pixel_position() / lh + delta / lh) * lh)
+            event.accept()
+            return
+        base = self._scroll_target if self._scroll_target is not None else self.pixel_position()
+        target = max(0.0, min(self.pixel_maximum(), base + delta))
         event.accept()
-        if target == bar.value() and self._scroll_target is None:
+        if target == self.pixel_position() and self._scroll_target is None:
             return
         self._scroll_target = target
         self._scroll_anim.stop()
-        self._scroll_anim.setStartValue(float(bar.value()))
+        self._scroll_anim.setStartValue(float(self.pixel_position()))
         self._scroll_anim.setEndValue(float(target))
         self._scroll_anim.start()
-
-    def _scroll_step(self, value) -> None:
-        self._animating = True
-        try:
-            self.verticalScrollBar().setValue(round(value))
-        finally:
-            self._animating = False
 
     def _scroll_done(self) -> None:
         self._scroll_target = None
 
-    def _scrolled_elsewhere(self, _value: int) -> None:
-        """Someone else moved the scroll bar (cursor, keys, drag): stop easing."""
-        if not self._animating and self._scroll_anim.state() != QVariantAnimation.State.Stopped:
-            self._scroll_anim.stop()
-            self._scroll_target = None
-
     def stop_scrolling(self) -> None:
-        self._scroll_anim.stop()
+        if self._scroll_anim.state() != QVariantAnimation.State.Stopped:
+            self._scroll_anim.stop()
         self._scroll_target = None
 
     def apply_prefs(self, prefs) -> None:
@@ -148,8 +256,7 @@ class DiffEditor(QPlainTextEdit):
         return 8 + self.fontMetrics().horizontalAdvance("9") * digits
 
     def _update_number_width(self, *_ignored) -> None:
-        width = self.line_number_width() if self._show_numbers else 0
-        self.setViewportMargins(width, 0, 0, 0)
+        self._apply_margins()
         self._place_numbers()
 
     def _place_numbers(self) -> None:
@@ -157,10 +264,9 @@ class DiffEditor(QPlainTextEdit):
         self._numbers.setGeometry(QRect(rect.left(), rect.top(), self.line_number_width(), rect.height()))
 
     def _scroll_numbers(self, rect, dy) -> None:
-        if dy:
-            self._numbers.scroll(0, dy)
-        else:
-            self._numbers.update(0, rect.y(), self._numbers.width(), rect.height())
+        # The strip is repainted rather than scrolled: Qt's dy is in whole
+        # lines and knows nothing of our pixel shift.
+        self._numbers.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -173,7 +279,7 @@ class DiffEditor(QPlainTextEdit):
         painter.setPen(QColor(pal.color(pal.ColorRole.PlaceholderText)))
         block = self.firstVisibleBlock()
         height = self.viewport().height()
-        offset = self.contentOffset()
+        offset = self.contentOffset() - QPointF(0, self._sub)  # the strip does not move with the viewport
         width = self._numbers.width() - 4
         while block.isValid():
             geo = self.blockBoundingGeometry(block).translated(offset)
@@ -296,8 +402,14 @@ class DiffEditor(QPlainTextEdit):
         """
         return widget.mapFromGlobal(self.viewport().mapToGlobal(QPoint(0, 0))).y()
 
+    def screen_y_for_line(self, line: int) -> float:
+        """Like :meth:`y_for_line`, measured from the top of what is shown
+        (the viewport itself starts ``_sub`` pixels above that)."""
+        return self.y_for_line(line) - self._sub
+
     def y_for_line(self, line: int) -> float:
-        """Top of ``line``; for a line past the end, the bottom of the text."""
+        """Top of ``line`` in viewport coordinates; for a line past the end,
+        the bottom of the text."""
         count = self.document().blockCount()
         first, top = self._first_line_and_top()
         return top + (min(line, count) - first) * self.line_height()

@@ -69,10 +69,11 @@ class ChunkMap(QWidget):
         painter.end()
 
     def _scroll_to(self, y: float) -> None:
-        bar = self._editor().verticalScrollBar()
+        ed = self._editor()
         frac = min(max(y / max(1, self.height()), 0.0), 1.0)
-        total = bar.maximum() + bar.pageStep()
-        bar.setValue(int(frac * total - bar.pageStep() / 2))
+        total = ed.document().blockCount()
+        ed.stop_scrolling()
+        ed.scroll_to_pixel((frac * total - ed.visible_lines() / 2) * ed.line_height())
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

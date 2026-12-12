@@ -90,8 +90,8 @@ class FileDiffView(QWidget):
             ed.document().setModified(False)
             ed.document().contentsChange.connect(partial(self._on_contents_change, i))
             ed.document().modificationChanged.connect(self._on_state_changed)
-            ed.verticalScrollBar().valueChanged.connect(partial(self._sync_vscroll, i))
-            ed.verticalScrollBar().valueChanged.connect(self.queue_draw)
+            ed.scrolled.connect(partial(self._sync_vscroll, i))
+            ed.scrolled.connect(self.queue_draw)
             ed.cursorPositionChanged.connect(self._update_cursor_chunk)
             ed.focused.connect(partial(self._set_focus_pane, i))
             ed.inline_provider = partial(self.inline_segments, i)
@@ -358,12 +358,15 @@ class FileDiffView(QWidget):
             self._syncing = False
 
     def _do_sync(self, master: int) -> None:
-        bar = self.editors[master].verticalScrollBar()
-        page = bar.pageStep()
-        upper = bar.maximum() + page
-        syncpoint = calc_syncpoint(bar.value(), bar.minimum(), upper, page)
-        target = bar.value() + page * syncpoint
-        master_len = self.editors[master].document().blockCount()
+        # Positions are in lines, fractional: the panes scroll by pixels.
+        ed = self.editors[master]
+        lh = ed.line_height()
+        page = ed.visible_lines()
+        value = ed.line_position()
+        upper = ed.pixel_maximum() / lh + page
+        syncpoint = calc_syncpoint(value, 0, upper, page)
+        target = value + page * syncpoint
+        master_len = ed.document().blockCount()
 
         for i in SCROLLBAR_INFLUENCE[master][: self.num_panes - 1]:
             other = self.editors[i]
@@ -371,10 +374,10 @@ class FileDiffView(QWidget):
             other_line = map_line(
                 self.model.differ.pair_changes(master, i), target, master_len, other_len
             )
-            obar = other.verticalScrollBar()
-            val = other_line - obar.pageStep() * syncpoint
-            val = min(max(val, obar.minimum()), obar.maximum())
-            obar.setValue(int(val))
+            opage = other.visible_lines()
+            val = other_line - opage * syncpoint
+            other.stop_scrolling()
+            other.scroll_to_pixel(val * other.line_height())
             if i == 1:
                 # The middle pane becomes the reference for the remaining one.
                 master, target = 1, other_line

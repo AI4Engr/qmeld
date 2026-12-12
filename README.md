@@ -16,8 +16,8 @@ sets the editor font and tab width, the colour scheme, and edits the folder
 comparison filters. A version control view (git only) lists a repository's changes, opens a file
 against HEAD or a conflict as a three-way merge, and runs add, unstage,
 commit, revert, remove, resolve, pull and push with the output in a console.
-Mouse wheel scrolling is eased (switch it off in Preferences); a text pane
-still moves in whole lines, not pixels.
+Text panes scroll by pixels, and mouse wheel scrolling is eased (the easing can
+be switched off in Preferences); touchpads follow the fingers exactly.
 
 ## Install and run
 
