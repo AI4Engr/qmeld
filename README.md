@@ -57,6 +57,19 @@ change summary in the toolbar.*
   files while scanning, and Stop (Esc) shows what was compared so far
 - Filter and comparison options are remembered
 
+### HTML reports
+- File > Export as HTML… writes the current file or folder comparison (unsaved
+  edits included) as one self-contained page: light colours that also print,
+  line numbers, character-level changes marked, the summary on top. Choose
+  everything, or only the differences with three lines of context around them.
+- A folder report is a table: status, size and date on each side, the filters
+  that were on, and the counts.
+- No scripts and nothing loaded from elsewhere; file names and text are escaped.
+- From the command line, without a window:
+
+      qmeld a.txt b.txt --html report.html
+      qmeld dirA dirB --html report.html --html-only-differences
+
 ### Git
 - Repository view of changed files
 - Compare a working file with HEAD, or open a conflict as a three-way merge

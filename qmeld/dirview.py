@@ -420,6 +420,14 @@ class DirView(QWidget):
             v.update()
         self._set_final_status()
 
+    def report_html(self, only_differences: bool = False) -> str | None:
+        """The finished comparison as an HTML page; None while it is still scanning."""
+        if self.comparison is None or self.scanning:
+            return None
+        from qmeld import report
+
+        return report.folder_report(self.comparison, only_differences=only_differences)
+
     PANE_NAMES = {2: ("left", "right"), 3: ("left", "middle", "right")}
 
     def summary_counts(self) -> dict:

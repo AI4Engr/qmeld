@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QPalette, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QTextEdit, QVBoxLayout, QWidget
 
 from qmeld import theme
-from qmeld.inline import inline_ranges
+from qmeld.inline import differing_ranges
 
 #: Lines of one pane shown at most: a change of thousands of lines is not for this strip.
 MAX_LINES = 200
@@ -21,29 +21,6 @@ MAX_ROWS = {2: 6, 3: 4}
 def _utf16(text: str, offset: int) -> int:
     """Qt counts text in UTF-16 units; Python in characters."""
     return len(text[:offset].encode("utf-16-le")) // 2
-
-
-def _union(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    out: list[tuple[int, int]] = []
-    for lo, hi in sorted(ranges):
-        if out and lo <= out[-1][1]:
-            out[-1] = (out[-1][0], max(hi, out[-1][1]))
-        else:
-            out.append((lo, hi))
-    return out
-
-
-def differing_ranges(texts: list[str | None]) -> list[list[tuple[int, int]]]:
-    """Character ranges that differ, per pane. Two panes are compared with each
-    other; of three, the outer ones with the middle one (which gets both sets)."""
-    out: list[list[tuple[int, int]]] = [[] for _ in texts]
-    pairs = [(0, 1)] if len(texts) == 2 else [(0, 1), (2, 1)]
-    for a, b in pairs:
-        if texts[a] and texts[b] and texts[a] != texts[b]:
-            ra, rb = inline_ranges(texts[a], texts[b])
-            out[a] += ra
-            out[b] += rb
-    return [_union(r) for r in out]
 
 
 class DetailPane(QWidget):

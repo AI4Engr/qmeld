@@ -403,6 +403,21 @@ class FileDiffView(QWidget):
         self._update_detail()
         self.progress_changed.emit()
 
+    def report_html(self, only_differences: bool = False) -> str:
+        """The comparison as it is now (edits included) as an HTML page."""
+        from qmeld import report
+
+        names = [
+            self.label_overrides[i] or self.paths[i] or "<unnamed>" for i in range(self.num_panes)
+        ]
+        return report.file_report(
+            [ed.text() for ed in self.editors],
+            names,
+            options=self.model.options,
+            only_differences=only_differences,
+            roles=self.roles,
+        )
+
     # -- detail pane ----------------------------------------------------------
 
     def set_detail_pane(self, show: bool) -> None:

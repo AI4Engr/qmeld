@@ -226,6 +226,44 @@ class CompareWindow(QMainWindow):
         if paths:
             self.open_paths(paths)
 
+    def export_html(self, path: str | None = None, only_differences: bool | None = None) -> bool:
+        """Write the current comparison as an HTML page. Without arguments the
+        user is asked what to leave out and where to save it."""
+        w = self.tabs.currentWidget()
+        if not isinstance(w, (FileDiffView, DirView)):
+            return False
+        if only_differences is None:
+            box = QMessageBox(
+                QMessageBox.Icon.Question,
+                "Export as HTML",
+                "What should the page contain?",
+                parent=self,
+            )
+            everything = box.addButton("&Everything", QMessageBox.ButtonRole.AcceptRole)
+            differences = box.addButton("Only the &differences", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() not in (everything, differences):
+                return False
+            only_differences = box.clickedButton() is differences
+        if isinstance(w, DirView) and w.scanning:
+            QMessageBox.information(self, "Export as HTML", "Wait for the comparison to finish first.")
+            return False
+        if path is None:
+            first = next((p for p in getattr(w, "paths", None) or getattr(w, "roots", []) if p), "comparison")
+            suggested = os.path.join(self._start_dir(), os.path.basename(str(first).rstrip("/\\")) + ".html")
+            path, _ = QFileDialog.getSaveFileName(self, "Export as HTML", suggested, "HTML (*.html)")
+            if not path:
+                return False
+        from qmeld import report
+
+        try:
+            report.write_report(path, w.report_html(only_differences))
+        except OSError as err:
+            QMessageBox.critical(self, "Cannot export", f"{path}\n\n{err.strerror or err}")
+            return False
+        return True
+
     def ask_folders(self) -> None:
         paths: list[str] = []
         for label in ("first", "second"):
@@ -419,7 +457,11 @@ class CompareWindow(QMainWindow):
         self.open_files_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_files_action.triggered.connect(self.ask_files)
         self.open_folders_action = QAction("Compare &Folders…", self)
+        self.export_html_action = QAction("&Export as HTML…", self)
+        self.export_html_action.triggered.connect(lambda: self.export_html())
         self.open_folders_action.triggered.connect(self.ask_folders)
+        self.export_html_action = QAction("&Export as HTML…", self)
+        self.export_html_action.triggered.connect(lambda: self.export_html())
         self.new_comparison_action = QAction("&New Comparison", self)
         self.new_comparison_action.setShortcut(QKeySequence.StandardKey.New)
         self.new_comparison_action.triggered.connect(self.show_start_page)
@@ -518,6 +560,8 @@ class CompareWindow(QMainWindow):
         self.file_menu.addAction(self.open_files_action)
         self.file_menu.addAction(self.open_folders_action)
         self.file_menu.addSeparator()
+        if isinstance(w, (FileDiffView, DirView)):
+            self.file_menu.addAction(self.export_html_action)
         if isinstance(w, FileDiffView):
             self._file_menus(w)
         elif isinstance(w, DirView):

@@ -43,8 +43,20 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "-o", "--output", help="file the middle pane saves to (3-way merge only)"
     )
+    p.add_argument(
+        "--html", metavar="FILE",
+        help="write the comparison to FILE as an HTML report and exit (no window)",
+    )
+    p.add_argument(
+        "--html-only-differences", action="store_true",
+        help="with --html: leave out identical parts (a few lines are kept around each change)",
+    )
     args = p.parse_args(argv)
     args.vc = None
+    if args.html_only_differences and not args.html:
+        p.error("--html-only-differences needs --html")
+    if args.html and (args.output or args.auto_merge or not args.files or len(args.files) == 1):
+        p.error("--html needs two or three files or folders, and not --output or --auto-merge")
     args.start_page = not args.files
     if args.start_page:
         if args.output or args.auto_merge:
@@ -130,8 +142,44 @@ def exit_code(view) -> int:
     return 1 if (not view.merge_saved() or view.merge_abandoned) else 0
 
 
+def write_html_report(args: argparse.Namespace) -> int:
+    """``--html``: compare, write the report, no window. 0 done, 2 error."""
+    from qmeld import report
+    from qmeld.model import CompareOptions
+
+    try:
+        if args.folders:
+            from qmeld.dirtree import DirComparison
+            from qmeld.prefs import load_scan_options
+
+            comparison = DirComparison(args.files, load_scan_options())
+            for _ in comparison.scan():
+                pass
+            html = report.folder_report(comparison, only_differences=args.html_only_differences)
+        else:
+            from qmeld.fileio import load_file
+
+            loaded = [load_file(f) for f in args.files]
+            options = CompareOptions(
+                args.ignore_space or "none", args.ignore_case, args.ignore_blank_lines
+            )
+            html = report.file_report(
+                [text for text, _info in loaded],
+                list(args.files),
+                options=options,
+                only_differences=args.html_only_differences,
+            )
+        report.write_report(args.html, html)
+    except OSError as e:
+        print(f"qmeld: {e.filename or 'cannot write'}: {e.strerror}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.html:
+        return write_html_report(args)
 
     from PySide6.QtWidgets import QApplication
 
