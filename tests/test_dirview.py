@@ -219,12 +219,13 @@ def test_opening_a_file_adds_a_tab(qtbot, tmp_path):
 
 def test_menus_follow_the_current_tab(qtbot, tmp_path):
     win, v, roots = window_with_dir(qtbot, tmp_path)
-    assert not win.changes_menu.menuAction().isVisible()
+    assert v.action("copy-left") in win.changes_menu.actions()
     assert v.action("refresh") in win.file_menu.actions()
     v.select_node(v.comparison.find("mod.txt"))
     v.activate_selection()
     fv = win.view
-    assert win.changes_menu.menuAction().isVisible()
+    assert fv.action("push-left") in win.changes_menu.actions()
+    assert v.action("copy-left") not in win.changes_menu.actions()
     assert fv.action("save") in win.file_menu.actions()
     assert v.action("refresh") not in win.file_menu.actions()
     win.tabs.setCurrentIndex(0)
@@ -311,3 +312,208 @@ def test_cli_rejects_output_with_folders(tmp_path, capsys):
     roots = make(tmp_path, *TREES)
     with pytest.raises(SystemExit):
         cli.parse_args([roots[0], roots[1], roots[0], "-o", "x"])
+
+
+# -- copy, delete, filters ------------------------------------------------------
+
+
+def focus(v, pane):
+    v.views[pane].setFocus()
+    v.focus_pane = pane  # the offscreen platform does not always deliver FocusIn
+
+
+def refuse_dialogs(monkeypatch, answer=True):
+    """Replace the confirm and error boxes; returns the list of what was asked."""
+    asked = []
+    monkeypatch.setattr(DirView, "_confirm", lambda self, t, x, b: asked.append((t, b)) or answer)
+    monkeypatch.setattr(DirView, "_error", lambda self, t, x: asked.append(("error", t)))
+    return asked
+
+
+def test_copy_right_overwrites_and_updates_the_row(qtbot, tmp_path, monkeypatch):
+    roots = make(tmp_path, *TREES)
+    v = shown(qtbot, roots)
+    focus(v, 0)
+    v.select_node(v.comparison.find("mod.txt"))
+    v.copy_selected(1)
+    assert (tmp_path / "d1" / "mod.txt").read_text() == "1"
+    assert v.comparison.find("mod.txt").state == State.NORMAL
+
+
+def test_copy_creates_missing_files_and_folders(qtbot, tmp_path):
+    trees = ({"sub/new.txt": "n", "top.txt": "t"}, {"keep.txt": "k"})
+    roots = make(tmp_path, *trees)
+    v = shown(qtbot, roots)
+    focus(v, 0)
+    v.select_node(v.comparison.find("sub"))
+    v.copy_selected(1)
+    v.scan_now()
+    assert (tmp_path / "d1" / "sub" / "new.txt").read_text() == "n"
+    # Copying a folder refreshes the scan: the rows are now identical.
+    assert v.comparison.find("sub/new.txt").state == State.NORMAL
+
+
+def test_copy_left_from_the_right_pane(qtbot, tmp_path):
+    roots = make(tmp_path, {"f": "old"}, {"f": "newer"})
+    v = shown(qtbot, roots)
+    focus(v, 1)
+    v.select_node(v.comparison.find("f"))
+    v.copy_selected(-1)
+    assert (tmp_path / "d0" / "f").read_text() == "newer"
+
+
+def test_copy_past_the_last_pane_does_nothing(qtbot, tmp_path):
+    roots = make(tmp_path, {"f": "a"}, {"f": "b"})
+    v = shown(qtbot, roots)
+    focus(v, 1)
+    v.select_node(v.comparison.find("f"))
+    v.copy_selected(1)
+    assert (tmp_path / "d1" / "f").read_text() == "b"
+    assert not v.action("copy-right").isEnabled()
+    assert v.action("copy-left").isEnabled()
+
+
+def test_copying_a_folder_over_an_existing_one_asks(qtbot, tmp_path, monkeypatch):
+    trees = ({"d/a.txt": "1"}, {"d/b.txt": "2"})
+    roots = make(tmp_path, *trees)
+    v = shown(qtbot, roots)
+    asked = refuse_dialogs(monkeypatch, answer=False)
+    focus(v, 0)
+    v.select_node(v.comparison.find("d"))
+    v.copy_selected(1)
+    assert asked and asked[0][1] == "&Replace"
+    assert not (tmp_path / "d1" / "d" / "a.txt").exists()  # declined
+    refuse_dialogs(monkeypatch, answer=True)
+    v.copy_selected(1)
+    v.scan_now()
+    assert (tmp_path / "d1" / "d" / "a.txt").exists()
+
+
+def test_copy_error_is_reported(qtbot, tmp_path, monkeypatch):
+    roots = make(tmp_path, {"f": "a"}, {})
+    v = shown(qtbot, roots)
+    asked = refuse_dialogs(monkeypatch)
+    (tmp_path / "d1").rmdir()
+    (tmp_path / "d1").write_text("not a folder")  # destination root is a file
+    focus(v, 0)
+    v.select_node(v.comparison.find("f"))
+    v.copy_selected(1)
+    assert ("error", "Error copying file") in asked
+
+
+def test_selected_folder_swallows_its_selected_children(qtbot, tmp_path):
+    roots = make(tmp_path, {"d/a": "1", "d/b": "2"}, {"x": "x"})
+    v = shown(qtbot, roots)
+    cmp = v.comparison
+    for node in (cmp.find("d"), cmp.find("d/a")):
+        index = v.index_for(node)
+        v.views[0].selectionModel().select(
+            index, v.views[0].selectionModel().SelectionFlag.Select | v.views[0].selectionModel().SelectionFlag.Rows
+        )
+    assert [n.relative_path() for n in v._top_level_selection()] == ["d"]
+
+
+def test_delete_moves_to_trash_or_removes(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QFile
+
+    roots = make(tmp_path, *TREES)
+    v = shown(qtbot, roots)
+    trashed = []
+
+    def fake_trash(path):
+        trashed.append(path)
+        os.remove(path)
+        return True
+
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(fake_trash))
+    focus(v, 0)
+    v.select_node(v.comparison.find("mod.txt"))
+    v.delete_selected()
+    assert trashed == [os.path.join(roots[0], "mod.txt")]
+    node = v.comparison.find("mod.txt")
+    assert [e.exists for e in node.entries] == [False, True]
+    assert node.state == State.NEW
+
+
+def test_delete_falls_back_to_permanent_after_confirmation(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QFile
+
+    roots = make(tmp_path, {"f": "a"}, {"f": "a"})
+    v = shown(qtbot, roots)
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(lambda p: False))
+    asked = refuse_dialogs(monkeypatch, answer=False)
+    focus(v, 0)
+    v.select_node(v.comparison.find("f"))
+    v.delete_selected()
+    assert (tmp_path / "d0" / "f").exists() and asked  # declined
+    refuse_dialogs(monkeypatch, answer=True)
+    v.delete_selected()
+    assert not (tmp_path / "d0" / "f").exists()
+
+
+def test_deleting_the_only_copy_refreshes_the_tree(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QFile
+
+    roots = make(tmp_path, {"only.txt": "a", "k": "1"}, {"k": "1"})
+    v = shown(qtbot, roots)
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(lambda p: os.remove(p) or True))
+    focus(v, 0)
+    v.select_node(v.comparison.find("only.txt"))
+    v.delete_selected()
+    v.scan_now()
+    assert v.comparison.find("only.txt") is None
+
+
+def test_status_filter_actions_rescan(qtbot, tmp_path):
+    v = shown(qtbot, make(tmp_path, *TREES))
+    assert "same.txt" in [n for _d, n in texts(v)]
+    v.action("show-same").setChecked(False)
+    v.scan_now()
+    assert "same.txt" not in [n for _d, n in texts(v)]
+    assert "mod.txt" in [n for _d, n in texts(v)]
+    v.action("show-same").setChecked(True)
+    v.scan_now()
+    assert "same.txt" in [n for _d, n in texts(v)]
+
+
+def test_name_filter_action_toggles_a_filter(qtbot, tmp_path):
+    roots = make(tmp_path, {"a.pyc": "1", "b.txt": "1"}, {"a.pyc": "2", "b.txt": "2"})
+    v = shown(qtbot, roots)
+    assert "a.pyc" not in [n for _d, n in texts(v)]
+    binaries = next(a for a in v.name_filter_actions if a.text() == "Binaries")
+    binaries.setChecked(False)
+    v.scan_now()
+    assert "a.pyc" in [n for _d, n in texts(v)]
+
+
+def test_text_filter_action_changes_the_result(qtbot, tmp_path):
+    roots = make(tmp_path, {"f.py": "x = 1  # a\n"}, {"f.py": "x = 1  # b\n"})
+    v = shown(qtbot, roots)
+    assert v.comparison.find("f.py").state == State.MODIFIED
+    comment = next(a for a in v.text_filter_actions if a.text() == "Script Comment")
+    comment.setChecked(True)
+    v.scan_now()
+    assert v.comparison.find("f.py").state == State.NOCHANGE
+
+
+def test_dir_tab_menus_list_filters_and_copy(qtbot, tmp_path):
+    win, v, roots = window_with_dir(qtbot, tmp_path)
+    assert win.changes_menu.menuAction().isVisible()
+    assert v.action("copy-right") in win.changes_menu.actions()
+    assert v.action("show-new") in win.view_menu.actions()
+    titles = [m.title() for m in win.view_menu.findChildren(type(win.view_menu))]
+    assert "File &Name Filters" in titles
+
+
+def test_shortcuts_do_not_clash_with_the_file_view(qtbot, tmp_path):
+    win, v, roots = window_with_dir(qtbot, tmp_path)
+    v.select_node(v.comparison.find("mod.txt"))
+    v.activate_selection()
+    keys = {}
+    for widget in (v, win.view):
+        for act in widget.actions():
+            for k in act.shortcuts():
+                keys.setdefault(k.toString(), set()).add(act)
+    # Alt+Left means push in a file tab and copy in a folder tab, never both
+    # in the same widget tree.
+    assert len(keys["Alt+Left"]) == 2

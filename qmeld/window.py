@@ -231,8 +231,26 @@ class CompareWindow(QMainWindow):
     def _dir_menus(self, d: DirView) -> None:
         self.file_menu.addAction(d.action("compare"))
         self.file_menu.addAction(d.action("refresh"))
-        self.view_menu.addAction(d.action("expand-all"))
-        self.view_menu.addAction(d.action("collapse-all"))
+
+        self.changes_menu.addAction(d.action("copy-left"))
+        self.changes_menu.addAction(d.action("copy-right"))
+        self.changes_menu.addSeparator()
+        self.changes_menu.addAction(d.action("delete"))
+
+        view = self.view_menu
+        for name in ("show-same", "show-modified", "show-new"):
+            view.addAction(d.action(name))
+        view.addSeparator()
+        for name in ("ignore-case", "ignore-symlinks", "shallow", "ignore-blank-lines"):
+            view.addAction(d.action(name))
+        view.addSeparator()
+        names = view.addMenu("File &Name Filters")
+        names.addActions(d.name_filter_actions)
+        texts = view.addMenu("&Text Filters")
+        texts.addActions(d.text_filter_actions)
+        view.addSeparator()
+        view.addAction(d.action("expand-all"))
+        view.addAction(d.action("collapse-all"))
 
     def _focused_editor(self):
         v = self.view

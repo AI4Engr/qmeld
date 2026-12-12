@@ -91,7 +91,14 @@ def default_text_filters() -> list[FilterEntry]:
     return [FilterEntry.new_from_gsetting(f, FilterEntry.REGEX) for f in _TEXT_FILTERS]
 
 
-DEFAULT_STATE_FILTERS = frozenset({State.NORMAL, State.MODIFIED, State.NEW})
+#: The status filter buttons ("Same", "Modified", "New") and the states each shows.
+STATUS_FILTER_STATES = {
+    "same": frozenset({State.NORMAL, State.NOCHANGE}),
+    "modified": frozenset({State.MODIFIED}),
+    "new": frozenset({State.NEW}),
+}
+
+DEFAULT_STATE_FILTERS = frozenset().union(*STATUS_FILTER_STATES.values())
 
 
 @dataclass

@@ -7,9 +7,10 @@ pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
 Status: two- and three-way file comparison and merge, with character-level
 highlighting inside changed lines, find, go to line and optional line
 numbers. Two- and three-way folder comparison (with Meld's name filters and
-status filters) opens files in tabs. Copy and delete in folder comparisons, the
-version-control view, syntax highlighting, smooth (pixel) scrolling and a
-preferences dialog are not done yet.
+status filters, ignore case, text filters) opens files in tabs and can copy
+to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
+trash). The version-control view, syntax highlighting, smooth (pixel)
+scrolling and a preferences dialog are not done yet.
 
 ## Install and run
 

@@ -7,22 +7,25 @@ row is one file (or folder) seen in every pane.
 from __future__ import annotations
 
 import os
+import shutil
 from datetime import datetime
 
-from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QFile, QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeySequence, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGridLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QStyle,
     QTreeView,
     QWidget,
 )
 
 from qmeld import theme
-from qmeld.dirtree import DirComparison, Node, ScanOptions, State
+from qmeld._vendor.meld import misc
+from qmeld.dirtree import STATUS_FILTER_STATES, DirComparison, Node, ScanOptions, State
 
 COLUMNS = ("Name", "Size", "Modification time")
 NODE_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -84,6 +87,9 @@ class DirView(QWidget):
         for i in range(self.num_panes):
             self.views.append(self._make_view(i))
         self.status = QLabel("", self)
+        self.views[0].selectionModel().selectionChanged.connect(
+            lambda *_: self._update_actions()
+        )
 
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -136,6 +142,7 @@ class DirView(QWidget):
         header.setSectionResizeMode(base + 1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(base + 2, QHeaderView.ResizeMode.ResizeToContents)
         view.activated.connect(self._on_activated)
+        view.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         view.expanded.connect(lambda idx, v=view: self._on_expansion(v, idx, True))
         view.collapsed.connect(lambda idx, v=view: self._on_expansion(v, idx, False))
         view.installEventFilter(self)
@@ -162,6 +169,69 @@ class DirView(QWidget):
         add("compare", "&Compare", "Return", self.activate_selection)
         add("expand-all", "&Expand All", "", self.expand_all)
         add("collapse-all", "Co&llapse All", "", self.collapse_all)
+        add("copy-left", "Copy to &Left", "Alt+Left", lambda: self.copy_selected(-1))
+        add("copy-right", "Copy to &Right", "Alt+Right", lambda: self.copy_selected(1))
+        add("delete", "&Delete Selected", "Delete", self.delete_selected)
+
+        def check(name, text, checked, slot):
+            act = QAction(text, self)
+            act.setCheckable(True)
+            act.setChecked(checked)
+            act.toggled.connect(slot)
+            self._actions[name] = act
+            return act
+
+        opts = self.options
+        for kind, label in (("same", "Show &Same"), ("modified", "Show &Modified"), ("new", "Show &New")):
+            states = STATUS_FILTER_STATES[kind]
+            check(
+                f"show-{kind}", label, bool(states & set(opts.state_filters)),
+                lambda on, k=kind: self.set_status_filter(k, on),
+            )
+        check("ignore-case", "Ignore Filename &Case", opts.ignore_case,
+              lambda on: self.set_option("ignore_case", on))
+        check("ignore-symlinks", "Ignore &Symbolic Links", opts.ignore_symlinks,
+              lambda on: self.set_option("ignore_symlinks", on))
+        check("shallow", "Compare by Size and &Time Only", opts.shallow_comparison,
+              lambda on: self.set_option("shallow_comparison", on))
+        check("ignore-blank-lines", "Ignore &Blank Lines", opts.ignore_blank_lines,
+              lambda on: self.set_option("ignore_blank_lines", on))
+        self.name_filter_actions = [
+            self._filter_action(f, "name") for f in opts.name_filters
+        ]
+        self.text_filter_actions = [
+            self._filter_action(f, "text") for f in opts.text_filters
+        ]
+        for v in self.views:
+            for name in ("compare", "copy-left", "copy-right", "delete", "refresh"):
+                v.addAction(self._actions[name])
+        self._update_actions()
+
+    def _filter_action(self, entry, kind: str) -> QAction:
+        act = QAction(entry.label, self)
+        act.setCheckable(True)
+        act.setChecked(entry.active)
+
+        def toggled(on: bool) -> None:
+            entry.active = on
+            self.refresh()
+
+        act.toggled.connect(toggled)
+        return act
+
+    def set_option(self, name: str, value) -> None:
+        if getattr(self.options, name) != value:
+            setattr(self.options, name, value)
+            self.refresh()
+
+    def set_status_filter(self, kind: str, on: bool) -> None:
+        """Show or hide rows of one kind: "same", "modified" or "new"."""
+        states = set(self.options.state_filters)
+        if on:
+            states |= STATUS_FILTER_STATES[kind]
+        else:
+            states -= STATUS_FILTER_STATES[kind]
+        self.set_option("state_filters", frozenset(states))
 
     def action(self, name: str) -> QAction:
         return self._actions[name]
@@ -171,6 +241,7 @@ class DirView(QWidget):
     def eventFilter(self, obj, event):
         if event.type() == event.Type.FocusIn and obj in self.views:
             self.focus_pane = self.views.index(obj)
+            self._update_actions()
         return super().eventFilter(obj, event)
 
     def _on_scroll(self, source: QTreeView, value: int) -> None:
@@ -200,6 +271,14 @@ class DirView(QWidget):
         node = self.node_at(index)
         if node is not None and node.kind == Node.ITEM and not node.is_dir:
             self.open_node(node)
+
+    def _update_actions(self) -> None:
+        if "copy-left" not in self._actions:
+            return
+        selected = bool(self.selected_nodes()) if self.views else False
+        self._actions["copy-left"].setEnabled(selected and self.focus_pane > 0)
+        self._actions["copy-right"].setEnabled(selected and self.focus_pane < self.num_panes - 1)
+        self._actions["delete"].setEnabled(selected)
 
     # -- scanning -----------------------------------------------------------
 
@@ -268,6 +347,7 @@ class DirView(QWidget):
         finally:
             self._syncing = False
         self._restore_selection()
+        self._update_actions()
         for v in self.views:
             v.update()
         self._set_final_status()
@@ -483,6 +563,117 @@ class DirView(QWidget):
         """Ask to compare a file row; panes without the file are empty."""
         if any(e.exists and not e.is_dir for e in node.entries):
             self.open_requested.emit([e.path for e in node.entries])
+
+    # -- copying and deleting ------------------------------------------------
+
+    def _top_level_selection(self) -> list[Node]:
+        """Selected rows, leaving out any whose folder is selected too."""
+        nodes = [n for n in self.selected_nodes() if n.kind == Node.ITEM and n.parent]
+        chosen = set(map(id, nodes))
+        out = []
+        for n in nodes:
+            p = n.parent
+            while p is not None and id(p) not in chosen:
+                p = p.parent
+            if p is None:
+                out.append(n)
+        return out
+
+    def _error(self, title: str, text: str) -> None:
+        QMessageBox.warning(self, title, text)
+
+    def _confirm(self, title: str, text: str, button: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text, parent=self)
+        ok = box.addButton(button, QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def copy_selected(self, direction: int) -> None:
+        """Copy the selected rows from the focused pane to its neighbour."""
+        src_pane = self.focus_pane
+        dst_pane = src_pane + direction
+        if direction not in (-1, 1) or not 0 <= dst_pane < self.num_panes or self.scanning:
+            return
+        need_refresh = False
+        copied: list[Node] = []
+        for node in self._top_level_selection():
+            src, dst = node.entries[src_pane], node.entries[dst_pane]
+            if not src.exists:
+                continue
+            try:
+                if src.is_dir:
+                    if dst.exists and not self._confirm(
+                        f"Replace folder “{os.path.basename(dst.path)}”?",
+                        "Another folder with the same name already exists in "
+                        f"“{os.path.dirname(dst.path)}”.\nIf you replace the "
+                        "existing folder, all files in it will be lost.",
+                        "&Replace",
+                    ):
+                        continue
+                    misc.copytree(src.path, dst.path)
+                    need_refresh = True
+                else:
+                    parent = os.path.dirname(dst.path)
+                    if not os.path.isdir(parent):
+                        os.makedirs(parent)
+                        need_refresh = True
+                    misc.copy2(src.path, dst.path)
+                    copied.append(node)
+            except (OSError, shutil.Error) as err:
+                self._error(
+                    "Error copying file",
+                    f"Couldn’t copy {src.path}\nto {dst.path}.\n\n{err}",
+                )
+                need_refresh = True
+        self._after_change(copied, need_refresh)
+
+    def delete_selected(self) -> None:
+        """Move the selected rows of the focused pane to the trash."""
+        pane = self.focus_pane
+        if self.scanning:
+            return
+        gone: list[Node] = []
+        need_refresh = False
+        for node in self._top_level_selection():
+            entry = node.entries[pane]
+            if not entry.exists:
+                continue
+            if not self._delete_path(entry.path):
+                break
+            gone.append(node)
+            need_refresh |= entry.is_dir or not any(
+                e.exists for i, e in enumerate(node.entries) if i != pane
+            )
+        self._after_change(gone, need_refresh)
+
+    def _delete_path(self, path: str) -> bool:
+        if QFile.moveToTrash(path):
+            return True
+        if not self._confirm(
+            f"Cannot move “{os.path.basename(path)}” to the trash",
+            f"Delete {path} permanently?",
+            "&Delete",
+        ):
+            return False
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+        except OSError as err:
+            self._error(f"Error deleting {path}", str(err))
+            return False
+        return True
+
+    def _after_change(self, nodes: list[Node], need_refresh: bool) -> None:
+        if need_refresh:
+            self.refresh()
+            return
+        for node in nodes:
+            self.update_node(node)
+        self._update_actions()
 
     def sizeHint(self) -> QSize:
         return QSize(1000, 600)
