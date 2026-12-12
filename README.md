@@ -35,6 +35,9 @@ change summary in the toolbar.*
   the status strip). Click the encoding in a pane's status strip to read the
   file again as another encoding, save it with another one, or change its
   line endings. When two files differ only in line endings, the toolbar says so.
+- When another program changes a file that is open, a notice under the panes
+  (on returning to the window or the tab) offers to reload it or leave it; saving
+  over a changed file asks first
 - Ignore white space (trailing, changes in amount, all), case and blank lines
 - Syntax highlighting (Pygments, chosen by file name), line numbers, visible
   white space

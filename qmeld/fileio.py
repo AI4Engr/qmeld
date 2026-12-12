@@ -227,6 +227,13 @@ def changed_on_disk(path: str, info: FileInfo) -> bool:
         return True
 
 
+def disk_mtime(path: str) -> int | None:
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
 def save_file(path: str, text: str, info: FileInfo) -> None:
     data = encode(text, info)
     parent = os.path.dirname(path)

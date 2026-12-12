@@ -6,7 +6,7 @@ import sys
 from functools import partial
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
@@ -56,6 +56,8 @@ class CompareWindow(QMainWindow):
         self.tabs.setTabBarAutoHide(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_current_changed)
+        if app := QGuiApplication.instance():
+            app.applicationStateChanged.connect(self._on_application_state)
         self.setCentralWidget(self.tabs)
         self.resize(1200, 800)
         self.setAcceptDrops(True)
@@ -390,6 +392,16 @@ class CompareWindow(QMainWindow):
     def _on_current_changed(self, _index: int) -> None:
         self._rebuild_menus()
         self._update_titles()
+        self.check_external_changes()
+
+    def check_external_changes(self) -> None:
+        """Tell the user about files another program changed (current tab only)."""
+        if view := self.view:
+            view.check_external_changes()
+
+    def _on_application_state(self, state) -> None:
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.check_external_changes()
 
     # -- menus --------------------------------------------------------------
 

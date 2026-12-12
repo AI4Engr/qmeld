@@ -11,9 +11,10 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDial
 
 from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
-from qmeld.fileio import FileInfo, changed_on_disk, decode_as, save_file
+from qmeld.fileio import FileInfo, changed_on_disk, decode, decode_as, disk_mtime, save_file
 from qmeld.findbar import FindBar
 from qmeld.gutter import ActionGutter, ActionMode
+from qmeld.infobar import InfoBar
 from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
@@ -129,6 +130,13 @@ class FileDiffView(QWidget):
                     col += 1
                 self.gutters += [forward, backward]
                 self.linkmaps.append(link)
+        #: mtime of a file the user chose to keep as it is, per pane: asked again
+        #: only when the file changes once more.
+        self._kept_mtime: dict[int, int] = {}
+        self.changebar = InfoBar("&Reload", "&Ignore", self)
+        layout.addWidget(self.changebar, 4, 0, 1, col)
+        self.changebar.accepted.connect(self.reload_changed)
+        self.changebar.dismissed.connect(self.keep_changed)
         self.findbar = FindBar(self)
         layout.addWidget(self.findbar, 3, 0, 1, col)
         self.findbar.find_requested.connect(self._find)
@@ -772,8 +780,9 @@ class FileDiffView(QWidget):
 
     # -- encodings and line endings -----------------------------------------
 
-    def reload_with_encoding(self, pane: int, codec: str) -> bool:
-        """Read the pane's file again as ``codec`` (when the guess was wrong)."""
+    def reload_with_encoding(self, pane: int, codec: str | None) -> bool:
+        """Read the pane's file again as ``codec`` (when the guess was wrong), or
+        with the encoding detected anew when ``codec`` is None."""
         path = self.paths[pane]
         if not path or not os.path.exists(path):
             self.report_error("Cannot reload", "This pane has no file on disk to read again.")
@@ -784,10 +793,10 @@ class FileDiffView(QWidget):
             with open(path, "rb") as f:
                 data = f.read()
                 mtime = os.fstat(f.fileno()).st_mtime_ns
-            text, info = decode_as(data, codec)
+            text, info = decode(data) if codec is None else decode_as(data, codec)
         except (UnicodeDecodeError, LookupError):
             self.report_error(
-                "Cannot reload", f"{os.path.basename(path)} cannot be read as {encoding_name(codec)}."
+                "Cannot reload", f"{os.path.basename(path)} cannot be read as {encoding_name(codec or 'utf-8')}."
             )
             return False
         except OSError as err:
@@ -811,6 +820,46 @@ class FileDiffView(QWidget):
         self.progress_changed.emit()
         self.state_changed.emit()
         return True
+
+    # -- files changed by another program ------------------------------------
+
+    def changed_panes(self) -> list[int]:
+        """Panes whose file was modified on disk since it was read and that the
+        user has not already said to leave alone."""
+        found = []
+        for i, path in enumerate(self.paths):
+            if not path or not changed_on_disk(path, self.infos[i]):
+                continue
+            if self._kept_mtime.get(i) == disk_mtime(path):
+                continue
+            found.append(i)
+        return found
+
+    def check_external_changes(self) -> list[int]:
+        """Show the notice if a file was changed by another program (called when
+        the window is activated or the tab is shown). Returns the panes."""
+        panes = self.changed_panes()
+        if not panes:
+            self.changebar.hide()
+        else:
+            names = ", ".join(os.path.basename(self.paths[i]) for i in panes)
+            edited = any(self.is_modified(i) for i in panes)
+            text = (f"{names} was changed by another program." if len(panes) == 1
+                    else f"{names}: these files were changed by another program.")
+            if edited:
+                text += " Reloading replaces your unsaved changes."
+            self.changebar.show_message(text)
+        return panes
+
+    def reload_changed(self) -> None:
+        for i in self.changed_panes():
+            self.reload_with_encoding(i, None)
+        self.check_external_changes()
+
+    def keep_changed(self) -> None:
+        for i in self.changed_panes():
+            self._kept_mtime[i] = disk_mtime(self.paths[i])
+        self.changebar.hide()
 
     def confirm_discard_edits(self, pane: int) -> bool:
         box = QMessageBox(
@@ -996,6 +1045,7 @@ class FileDiffView(QWidget):
             self.saved_unresolved = self.unresolved_count()
         ed.document().setModified(False)
         self._update_labels()
+        self.check_external_changes()
         self.state_changed.emit()
         if renamed and self._syntax:
             self.set_syntax_highlighting(True)
