@@ -6,6 +6,8 @@ the menus live behind the button at its right end.
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QWidget
@@ -142,6 +144,31 @@ class HeaderBar(QWidget):
         p.setPen(self.palette().mid().color())
         p.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
         p.end()
+
+
+def round_window_corners(window) -> bool:
+    """Ask Windows 11 for rounded corners and a shadow on a frameless window.
+
+    Does nothing (and returns False) elsewhere, or on Windows 10, which has
+    no such option.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        hwnd = wintypes.HWND(int(window.winId()))
+        dwm = ctypes.windll.dwmapi
+        pref = ctypes.c_int(2)  # DWMWCP_ROUND
+        # 33 = DWMWA_WINDOW_CORNER_PREFERENCE
+        if dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref)) != 0:
+            return False
+        margins = (ctypes.c_int * 4)(0, 0, 1, 0)  # a sliver of "glass" brings the shadow
+        dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+    except (OSError, AttributeError):
+        return False
+    return True
 
 
 def resize_edges(window, global_pos) -> Qt.Edge | None:

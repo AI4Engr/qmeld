@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
-from qmeld.header import HeaderBar, edge_cursor, resize_edges
+from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.prefsdialog import PreferencesDialog
@@ -44,6 +44,7 @@ class CompareWindow(QMainWindow):
         self.custom_header = custom_header
         self.header: HeaderBar | None = None
         self._edge_cursor = False
+        self._rounded = False
         if custom_header:
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.tabs = QTabWidget(self)
@@ -399,6 +400,11 @@ class CompareWindow(QMainWindow):
                 QApplication.restoreOverrideCursor()
                 self._edge_cursor = False
         return super().eventFilter(obj, event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.custom_header and not self._rounded:
+            self._rounded = round_window_corners(self)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

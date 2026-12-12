@@ -67,3 +67,11 @@ def test_border_hit_testing(qtbot):
     assert edge_cursor(Qt.Edge.TopEdge | Qt.Edge.LeftEdge) == Qt.CursorShape.SizeFDiagCursor
     w.showMaximized()
     assert resize_edges(w, QPoint(w.frameGeometry().left() + 1, 300)) is None
+
+
+def test_rounding_the_corners_never_raises(qtbot):
+    from qmeld.header import round_window_corners
+
+    w = make(qtbot, custom_header=True)
+    w.show()
+    assert round_window_corners(w) in (True, False)
