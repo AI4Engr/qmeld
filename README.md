@@ -5,9 +5,9 @@ engine is Meld's own, vendored unchanged (see `qmeld/_vendor/UPSTREAM` for the
 pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
 
 Status: two- and three-way file comparison and merge, with character-level
-highlighting inside changed lines. Folder comparison, the version-control
-view, line numbers, find, syntax highlighting and preferences are not done
-yet.
+highlighting inside changed lines, find, go to line and optional line
+numbers. Folder comparison, the version-control view, syntax highlighting,
+smooth (pixel) scrolling and a preferences dialog are not done yet.
 
 ## Install and run
 
@@ -23,7 +23,9 @@ Needs Python 3.10+ and PySide6.
 Same as Meld: Alt+Left/Right push the change under the cursor, Alt+Shift+
 Left/Right pull it, Alt+Delete deletes it, Alt+[ ] ; ' copy it up/down,
 Alt+Up/Down (or Ctrl+E/D) previous/next change, Ctrl+J/K previous/next
-conflict, Ctrl+S save. On the buttons between the panes, hold Shift to delete
+conflict, Ctrl+S save. Ctrl+F finds in the focused pane (F3 / Shift+F3 for
+next / previous, Esc closes the bar), Ctrl+I goes to a line. View > Show Line
+Numbers is remembered between runs. On the buttons between the panes, hold Shift to delete
 instead of replace, or Ctrl to copy up/down.
 
 ## Use as a git mergetool

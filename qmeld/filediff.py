@@ -6,12 +6,13 @@ from bisect import bisect_right
 from functools import partial
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
-from PySide6.QtWidgets import QApplication, QGridLayout, QLabel, QWidget
+from PySide6.QtGui import QAction, QKeySequence, QTextCursor
+from PySide6.QtWidgets import QApplication, QGridLayout, QInputDialog, QLabel, QWidget
 
 from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
 from qmeld.fileio import FileInfo, save_file
+from qmeld.findbar import FindBar
 from qmeld.gutter import ActionGutter, ActionMode
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
@@ -19,6 +20,8 @@ from qmeld.model import ComparisonModel
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
 PANE_LEFT, PANE_RIGHT = -1, 1
+#: What QTextCursor.selectedText() uses for line breaks.
+PARAGRAPH_SEP = chr(0x2029)
 
 
 def block_lines(editor: DiffEditor) -> list[str]:
@@ -97,8 +100,13 @@ class FileDiffView(QWidget):
                     col += 1
                 self.gutters += [forward, backward]
                 self.linkmaps.append(link)
+        self.findbar = FindBar(self)
+        layout.addWidget(self.findbar, 2, 0, 1, col)
+        self.findbar.find_requested.connect(self._find)
+        self.findbar.pattern_edited.connect(lambda: self._find(True, incremental=True))
+        self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
         self._update_labels()
-        self._make_shortcuts()
+        self._make_actions()
         self.update_chunks()
         if app := QApplication.instance():
             app.installEventFilter(self)
@@ -543,32 +551,114 @@ class FileDiffView(QWidget):
     def save_all(self) -> bool:
         return all(self.save(i) for i in self.modified_panes())
 
-    # -- shortcuts (the bindings from Meld's accelerators.py) ---------------
+    # -- find, go to line, line numbers -------------------------------------
 
-    def _make_shortcuts(self) -> None:
-        bindings = [
-            (("Alt+Left",), self.push_left),
-            (("Alt+Right",), self.push_right),
-            (("Alt+Shift+Right",), self.pull_left),
-            (("Alt+Shift+Left",), self.pull_right),
-            (("Alt+[",), lambda: self._run_copy(PANE_LEFT, True)),
-            (("Alt+]",), lambda: self._run_copy(PANE_RIGHT, True)),
-            (("Alt+;",), lambda: self._run_copy(PANE_LEFT, False)),
-            (("Alt+'",), lambda: self._run_copy(PANE_RIGHT, False)),
-            (("Alt+Delete",), self.delete_change),
-            (("Alt+Down", "Ctrl+D"), self.next_diff),
-            (("Alt+Up", "Ctrl+E"), self.prev_diff),
-            (("Ctrl+K",), self.next_conflict),
-            (("Ctrl+J",), self.prev_conflict),
-            (("Alt+PgDown",), lambda: self.next_pane(1)),
-            (("Alt+PgUp",), lambda: self.next_pane(-1)),
-            (("Ctrl+S",), lambda: self.save(self.focus_pane)),
-            (("Ctrl+Shift+L",), self.save_all),
+    def open_find(self) -> None:
+        sel = self.editors[self.focus_pane].textCursor().selectedText()
+        initial = sel if sel and PARAGRAPH_SEP not in sel and len(sel) < 100 else ""
+        self.findbar.open_bar(initial)
+
+    def _find(self, forward: bool = True, incremental: bool = False) -> None:
+        pattern = self.findbar.pattern()
+        if not pattern:
+            self.findbar.set_status("")
+            return
+        try:
+            found, wrapped = self.editors[self.focus_pane].find_text(
+                pattern,
+                forward=forward,
+                from_selection_start=incremental,
+                **self.findbar.options(),
+            )
+        except ValueError as e:
+            self.findbar.set_status(f"Invalid regex: {e}", error=True)
+            return
+        if not found:
+            self.findbar.set_status("Not found", error=True)
+        else:
+            self.findbar.set_status("Wrapped around" if wrapped else "")
+
+    def find_next(self) -> None:
+        if self.findbar.pattern():
+            self._find(True)
+        else:
+            self.open_find()
+
+    def find_previous(self) -> None:
+        if self.findbar.pattern():
+            self._find(False)
+        else:
+            self.open_find()
+
+    def goto_line(self, pane: int, line: int) -> None:
+        """Move the cursor to 1-based ``line`` of ``pane`` and show it."""
+        ed = self.editors[pane]
+        count = ed.document().blockCount()
+        block = ed.document().findBlockByNumber(min(max(line, 1), count) - 1)
+        cur = ed.textCursor()
+        cur.setPosition(block.position())
+        ed.setTextCursor(cur)
+        ed.centerCursor()
+        ed.setFocus()
+
+    def ask_goto_line(self) -> None:
+        pane = self.focus_pane
+        count = self.editors[pane].document().blockCount()
+        line, ok = QInputDialog.getInt(
+            self, "Go to line", "Line number:", self.cursor_line(pane) + 1, 1, count
+        )
+        if ok:
+            self.goto_line(pane, line)
+
+    def set_line_numbers(self, show: bool) -> None:
+        for ed in self.editors:
+            ed.set_line_numbers(show)
+        self.queue_draw()
+
+    def line_numbers_shown(self) -> bool:
+        return self.editors[0].line_numbers_shown()
+
+    # -- actions (the bindings from Meld's accelerators.py) -----------------
+    #
+    # Each command is one QAction, so a menu can reuse it without the
+    # shortcut becoming ambiguous.
+
+    def action(self, name: str) -> QAction:
+        return self._actions[name]
+
+    def _make_actions(self) -> None:
+        table = [
+            # name, menu text, keys, slot
+            ("save", "&Save", ("Ctrl+S",), lambda: self.save(self.focus_pane)),
+            ("save-all", "Save A&ll", ("Ctrl+Shift+L",), self.save_all),
+            ("find", "&Find…", ("Ctrl+F",), self.open_find),
+            ("find-next", "Find &Next", ("Ctrl+G", "F3"), self.find_next),
+            ("find-previous", "Find &Previous", ("Ctrl+Shift+G", "Shift+F3"), self.find_previous),
+            ("go-to-line", "&Go to Line…", ("Ctrl+I",), self.ask_goto_line),
+            ("next-change", "&Next Change", ("Alt+Down", "Ctrl+D"), self.next_diff),
+            ("previous-change", "&Previous Change", ("Alt+Up", "Ctrl+E"), self.prev_diff),
+            ("next-conflict", "Next &Conflict", ("Ctrl+K",), self.next_conflict),
+            ("previous-conflict", "Previous Conflic&t", ("Ctrl+J",), self.prev_conflict),
+            ("next-pane", "Next Pane", ("Alt+PgDown",), lambda: self.next_pane(1)),
+            ("previous-pane", "Previous Pane", ("Alt+PgUp",), lambda: self.next_pane(-1)),
+            ("push-left", "Push Change &Left", ("Alt+Left",), self.push_left),
+            ("push-right", "Push Change &Right", ("Alt+Right",), self.push_right),
+            ("pull-left", "Pull Change from L&eft", ("Alt+Shift+Right",), self.pull_left),
+            ("pull-right", "Pull Change from R&ight", ("Alt+Shift+Left",), self.pull_right),
+            ("copy-left-up", "Copy Above Left", ("Alt+[",), lambda: self._run_copy(PANE_LEFT, True)),
+            ("copy-right-up", "Copy Above Right", ("Alt+]",), lambda: self._run_copy(PANE_RIGHT, True)),
+            ("copy-left-down", "Copy Below Left", ("Alt+;",), lambda: self._run_copy(PANE_LEFT, False)),
+            ("copy-right-down", "Copy Below Right", ("Alt+'",), lambda: self._run_copy(PANE_RIGHT, False)),
+            ("delete-change", "&Delete Change", ("Alt+Delete",), self.delete_change),
+            ("merge-all", "&Merge All Non-conflicting", (), self.merge_all_changes),
+            ("pull-all-left", "Pull All from Left", (), lambda: self.pull_all_changes(PANE_LEFT)),
+            ("pull-all-right", "Pull All from Right", (), lambda: self.pull_all_changes(PANE_RIGHT)),
         ]
-        self.shortcuts = []
-        for keys, slot in bindings:
-            for key in keys:
-                sc = QShortcut(QKeySequence(key), self)
-                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-                sc.activated.connect(slot)
-                self.shortcuts.append(sc)
+        self._actions: dict[str, QAction] = {}
+        for name, text, keys, slot in table:
+            act = QAction(text, self)
+            act.setShortcuts([QKeySequence(k) for k in keys])
+            act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            act.triggered.connect(lambda _checked=False, slot=slot: slot())
+            self.addAction(act)
+            self._actions[name] = act

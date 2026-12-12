@@ -3,11 +3,25 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 
-from PySide6.QtCore import QPoint, QRectF, Signal
-from PySide6.QtGui import QFontDatabase, QPainter
-from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtCore import QPoint, QRect, QRectF, QRegularExpression, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QPainter, QTextCursor, QTextDocument
+from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from qmeld import theme
+
+
+class LineNumberArea(QWidget):
+    """The strip of line numbers left of the text (the standard Qt recipe)."""
+
+    def __init__(self, editor: DiffEditor):
+        super().__init__(editor)
+        self.editor = editor
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.editor.line_number_width(), 0)
+
+    def paintEvent(self, event):
+        self.editor.paint_line_numbers(event)
 
 
 class DiffEditor(QPlainTextEdit):
@@ -19,6 +33,11 @@ class DiffEditor(QPlainTextEdit):
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         # We paint the base fill ourselves so chunk colours sit under the text.
         self.setBackgroundVisible(False)
+        self._numbers = LineNumberArea(self)
+        self._numbers.hide()
+        self._show_numbers = False
+        self.blockCountChanged.connect(self._update_number_width)
+        self.updateRequest.connect(self._scroll_numbers)
         self._starts: list[int] = []
         self._chunks: list = []
         self._empty_starts: list[int] = []
@@ -27,6 +46,122 @@ class DiffEditor(QPlainTextEdit):
         #: Called as ``provider(first, last)`` -> {line: [(col_lo, col_hi)]}
         #: for the visible lines, in UTF-16 columns (what Qt uses).
         self.inline_provider = None
+
+    # -- line numbers -------------------------------------------------------
+
+    def line_numbers_shown(self) -> bool:
+        return self._show_numbers
+
+    def set_line_numbers(self, show: bool) -> None:
+        self._show_numbers = show
+        self._numbers.setVisible(show)
+        self._update_number_width()
+
+    def line_number_width(self) -> int:
+        digits = max(3, len(str(self.document().blockCount())))
+        return 8 + self.fontMetrics().horizontalAdvance("9") * digits
+
+    def _update_number_width(self, *_ignored) -> None:
+        width = self.line_number_width() if self._show_numbers else 0
+        self.setViewportMargins(width, 0, 0, 0)
+        self._place_numbers()
+
+    def _place_numbers(self) -> None:
+        rect = self.contentsRect()
+        self._numbers.setGeometry(QRect(rect.left(), rect.top(), self.line_number_width(), rect.height()))
+
+    def _scroll_numbers(self, rect, dy) -> None:
+        if dy:
+            self._numbers.scroll(0, dy)
+        else:
+            self._numbers.update(0, rect.y(), self._numbers.width(), rect.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_numbers()
+
+    def paint_line_numbers(self, event) -> None:
+        painter = QPainter(self._numbers)
+        pal = self.palette()
+        painter.fillRect(event.rect(), pal.window())
+        painter.setPen(QColor(pal.color(pal.ColorRole.PlaceholderText)))
+        block = self.firstVisibleBlock()
+        height = self.viewport().height()
+        offset = self.contentOffset()
+        width = self._numbers.width() - 4
+        while block.isValid():
+            geo = self.blockBoundingGeometry(block).translated(offset)
+            if geo.top() > height:
+                break
+            if block.isVisible() and geo.bottom() >= 0:
+                painter.drawText(
+                    0,
+                    int(geo.top()),
+                    width,
+                    int(geo.height()),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    str(block.blockNumber() + 1),
+                )
+            block = block.next()
+        painter.end()
+
+    # -- searching ----------------------------------------------------------
+
+    def find_text(
+        self,
+        pattern: str,
+        *,
+        forward: bool = True,
+        match_case: bool = False,
+        whole_word: bool = False,
+        regex: bool = False,
+        from_selection_start: bool = False,
+    ) -> tuple[bool, bool]:
+        """Select the next (or previous) match. Returns ``(found, wrapped)``.
+
+        Searching wraps around the document. ``from_selection_start`` keeps a
+        current match that is still valid, which incremental search needs.
+        Raises ``ValueError`` for an invalid regular expression.
+        """
+        if not pattern:
+            return False, False
+        flags = QTextDocument.FindFlag(0)
+        if not forward:
+            flags |= QTextDocument.FindFlag.FindBackward
+        if match_case:
+            flags |= QTextDocument.FindFlag.FindCaseSensitively
+        if regex:
+            body = rf"\b(?:{pattern})\b" if whole_word else pattern
+            opts = (
+                QRegularExpression.PatternOption.NoPatternOption
+                if match_case
+                else QRegularExpression.PatternOption.CaseInsensitiveOption
+            )
+            query = QRegularExpression(body, opts)
+            if not query.isValid():
+                raise ValueError(query.errorString())
+        else:
+            query = pattern
+            if whole_word:
+                flags |= QTextDocument.FindFlag.FindWholeWords
+        doc = self.document()
+        cursor = self.textCursor()
+        if from_selection_start and cursor.hasSelection():
+            cursor.setPosition(cursor.selectionStart())
+        found = doc.find(query, cursor, flags)
+        wrapped = False
+        if found.isNull():
+            wrapped = True
+            edge = QTextCursor(doc)
+            edge.movePosition(
+                QTextCursor.MoveOperation.Start if forward else QTextCursor.MoveOperation.End
+            )
+            found = doc.find(query, edge, flags)
+        if found.isNull():
+            return False, False
+        self.setTextCursor(found)
+        self.ensureCursorVisible()
+        return True, wrapped
 
     def set_chunks(self, chunks) -> None:
         """``chunks``: sorted, non-overlapping, in this pane's line numbers."""
