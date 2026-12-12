@@ -9,7 +9,7 @@ from __future__ import annotations
 import enum
 from bisect import bisect
 
-from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
@@ -80,13 +80,6 @@ class ActionGutter(QWidget):
             start -= 1
         return self.chunks[start:end]
 
-    def _glyph(self, action: ActionMode) -> str:
-        if action == ActionMode.Delete:
-            return "✕"
-        if action == ActionMode.Insert:
-            return "+"
-        return "→" if self.target > self.source else "←"
-
     def paintEvent(self, event):
         painter = QPainter(self)
         base = self.view.editors[self.source].palette().base()
@@ -121,23 +114,45 @@ class ActionGutter(QWidget):
                 continue
             rect = QRectF(1, top + 1, width - 2, lh - 2)
             self._buttons.append((rect, chunk))
-            self._paint_button(painter, rect, self._glyph(action), chunk)
+            self._paint_button(painter, rect, action, chunk)
         painter.end()
 
-    def _paint_button(self, painter, rect: QRectF, glyph: str, chunk) -> None:
+    def _paint_button(self, painter, rect: QRectF, action: ActionMode, chunk) -> None:
+        """Meld's flat button: just the glyph, a faint plate under the pointer."""
         pal = self.palette()
-        if chunk == self._pressed and chunk == self._hover:
-            fill = pal.color(pal.ColorRole.Mid)
-        elif chunk == self._hover:
-            fill = pal.color(pal.ColorRole.Midlight)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if chunk == self._hover:
+            plate = QColor(pal.color(pal.ColorRole.WindowText))
+            plate.setAlpha(60 if chunk == self._pressed else 30)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(plate)
+            painter.drawRoundedRect(rect, 3, 3)
+        ink = pal.color(pal.ColorRole.WindowText)
+        size = min(rect.height() - 4, 14.0)
+        c = rect.center()
+        painter.setBrush(ink)
+        if action == ActionMode.Delete:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(ink, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            h = size / 3
+            painter.drawLine(QPointF(c.x() - h, c.y() - h), QPointF(c.x() + h, c.y() + h))
+            painter.drawLine(QPointF(c.x() - h, c.y() + h), QPointF(c.x() + h, c.y() - h))
+        elif action == ActionMode.Insert:
+            painter.setPen(QPen(ink, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            h = size / 3
+            painter.drawLine(QPointF(c.x() - h, c.y()), QPointF(c.x() + h, c.y()))
+            painter.drawLine(QPointF(c.x(), c.y() - h), QPointF(c.x(), c.y() + h))
         else:
-            fill = QColor(pal.color(pal.ColorRole.Button))
-            fill.setAlpha(110)
-        painter.setPen(QPen(pal.color(pal.ColorRole.Mid), 1.0))
-        painter.setBrush(fill)
-        painter.drawRoundedRect(rect, 3, 3)
-        painter.setPen(pal.color(pal.ColorRole.ButtonText))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, glyph)
+            sign = 1 if self.target > self.source else -1
+            half, tail = size / 2, size / 6
+            thick = size / 7
+            head = size / 2.6
+            pts = [
+                (-half, -thick), (tail, -thick), (tail, -head), (half, 0),
+                (tail, head), (tail, thick), (-half, thick),
+            ]
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon([QPointF(c.x() + sign * x, c.y() + y) for x, y in pts])
 
     # -- mouse --------------------------------------------------------------
 
