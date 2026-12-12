@@ -142,6 +142,8 @@ class FileDiffView(QWidget):
             self.set_read_only([0, 2])
             self.editors[1].document().setModified(True)
         self._remember_conflicts()
+        self._remember_baseline()
+        self._settled_pairs: dict = {}
         self.update_chunks()
         if app := QApplication.instance():
             app.installEventFilter(self)
@@ -258,10 +260,20 @@ class FileDiffView(QWidget):
     def update_chunks(self) -> None:
         differ = self.model.differ
         open_conflicts = self.unresolved_changes()
+        settled = self.settled_changes()
         for i, ed in enumerate(self.editors):
             indexed = self.model.pane_chunks_indexed(i)
-            ed.set_chunks([chunk for _index, chunk in indexed])
-            self.chunkmaps[i].set_chunks(indexed, open_conflicts)
+            ed.set_chunks(
+                [chunk for _index, chunk in indexed],
+                dimmed=[chunk for index, chunk in indexed if index in settled],
+            )
+            self.chunkmaps[i].set_chunks(indexed, open_conflicts, settled)
+        self._settled_pairs = {
+            (lm.left, lm.right): {
+                c for c in (differ.get_chunk(i, lm.left, lm.right) for i in settled) if c is not None
+            }
+            for lm in self.linkmaps
+        }
         for gutter in self.gutters:
             gutter.set_chunks(
                 list(differ.paired_all_single_changes(gutter.source, gutter.target))
@@ -673,6 +685,40 @@ class FileDiffView(QWidget):
         if chunk is None:
             return None
         return tuple(self.model.lines[1][chunk.start_a : chunk.end_a])
+
+    def change_signature(self, index: int):
+        """What each pane holds at change ``index``: its lines there, or None
+        where the pane agrees with the middle one."""
+        out = []
+        for pane in range(self.num_panes):
+            chunk = self.model.differ.get_chunk(index, pane)
+            out.append(None if chunk is None else tuple(self.model.lines[pane][chunk.start_a : chunk.end_a]))
+        return tuple(out)
+
+    def _remember_baseline(self) -> None:
+        """The changes as the comparison opened. Whatever differs from them later
+        has been dealt with (taken from a side, or edited by hand)."""
+        self._baseline: set = set()
+        self._baseline_options = self.model.options
+        if self.num_panes == 3:
+            differ = self.model.differ
+            self._baseline = {self.change_signature(i) for i in range(differ.diff_count())}
+
+    def settled_changes(self) -> set[int]:
+        """Numbers of the changes of a three-way merge that are no longer open:
+        taken from a side or edited since the comparison opened. They are drawn
+        faded so only what is left to decide keeps its colour."""
+        if self.num_panes != 3 or self.model.options != self._baseline_options:
+            return set()
+        open_now = self.unresolved_changes()
+        return {
+            i
+            for i in range(self.model.differ.diff_count())
+            if i not in open_now and self.change_signature(i) not in self._baseline
+        }
+
+    def is_settled(self, left: int, right: int, chunk) -> bool:
+        return chunk in self._settled_pairs.get((left, right), ())
 
     def _remember_conflicts(self) -> None:
         """Note what the result held where the two sides conflicted at the start.

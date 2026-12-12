@@ -29,6 +29,7 @@ class Mark:
     index: int  # the change's number (go_to_chunk, differ.conflicts)
     chunk: object
     open: bool  # an unresolved conflict
+    dimmed: bool  # settled: drawn faded
     top: float
     bottom: float
 
@@ -40,6 +41,7 @@ class ChunkMap(QWidget):
         self.pane = pane
         self.chunks: list = []  # (index, chunk), in file order
         self.open_changes: set[int] = set()
+        self.dimmed_changes: set[int] = set()
         self.marks: list[Mark] = []
         self._tops: list[float] = []
         self._pixmap: QPixmap | None = None
@@ -49,12 +51,13 @@ class ChunkMap(QWidget):
         self.setFixedWidth(WIDTH)
         self.setMouseTracking(True)
 
-    def set_chunks(self, chunks: list, open_changes=()) -> None:
+    def set_chunks(self, chunks: list, open_changes=(), dimmed_changes=()) -> None:
         """``chunks``: ``(index, chunk)`` pairs, or bare chunks (numbered in order)."""
         if chunks and not isinstance(chunks[0], tuple):
             chunks = list(enumerate(chunks))
         self.chunks = chunks
         self.open_changes = set(open_changes)
+        self.dimmed_changes = set(dimmed_changes)
         self._pixmap = None
         self.update()
 
@@ -79,7 +82,9 @@ class ChunkMap(QWidget):
         for index, chunk in self.chunks:
             top = chunk.start_a * scale
             bottom = top + max(MIN_MARK, (chunk.end_a - chunk.start_a) * scale)
-            self.marks.append(Mark(index, chunk, index in self.open_changes, top, bottom))
+            self.marks.append(
+                Mark(index, chunk, index in self.open_changes, index in self.dimmed_changes, top, bottom)
+            )
         self._tops = [m.top for m in self.marks]
 
     def _render_chunks(self) -> QPixmap:
@@ -100,6 +105,8 @@ class ChunkMap(QWidget):
                 # settled by hand: no longer a conflict, drawn as an ordinary change
                 tag = "replace"
             color = colors[tag].line
+            if mark.dimmed:
+                color = theme.dimmed(color, base.color())
             if mark.open:  # full width, with a dark edge so it stands out
                 painter.fillRect(QRectF(0, mark.top, self.width(), mark.bottom - mark.top), color)
                 painter.fillRect(QRectF(0, mark.top, 2, mark.bottom - mark.top), colors["conflict"].line.darker(160))

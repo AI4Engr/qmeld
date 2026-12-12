@@ -94,6 +94,7 @@ class DiffEditor(QPlainTextEdit):
         self.updateRequest.connect(self._scroll_numbers)
         self._starts: list[int] = []
         self._chunks: list = []
+        self._dimmed: frozenset = frozenset()
         self._empty_starts: list[int] = []
         self._empty: list = []
         self._current = None
@@ -402,8 +403,10 @@ class DiffEditor(QPlainTextEdit):
         self.ensureCursorVisible()
         return True, wrapped
 
-    def set_chunks(self, chunks) -> None:
-        """``chunks``: sorted, non-overlapping, in this pane's line numbers."""
+    def set_chunks(self, chunks, dimmed=()) -> None:
+        """``chunks``: sorted, non-overlapping, in this pane's line numbers.
+        ``dimmed``: those of them to draw faded (changes already settled)."""
+        self._dimmed = frozenset(dimmed)
         self._chunks = sorted(chunks, key=lambda c: c.start_a)
         self._starts = [c.start_a for c in self._chunks]
         # Chunks with no lines in this pane (the other side inserted text) are
@@ -536,6 +539,11 @@ class DiffEditor(QPlainTextEdit):
                 chunk = self._chunk_at(line)
                 if chunk is not None:
                     col = colors[chunk.tag]
+                    settled = chunk in self._dimmed
+                    if settled:
+                        col = theme.ChunkColors(
+                            theme.dimmed(col.fill, base.color()), theme.dimmed(col.line, base.color())
+                        )
                     painter.fillRect(0, int(top), width, int(bottom - top), col.fill)
                     if chunk == self._current:
                         painter.fillRect(
@@ -547,14 +555,15 @@ class DiffEditor(QPlainTextEdit):
                         )
                         # a bar on the edge marks it for anyone who misses the tint
                         painter.fillRect(0, int(top), 3, int(bottom - top), col.line.darker(135))
-                    self._paint_inline(
-                        painter,
-                        block,
-                        top,
-                        bottom - top,
-                        theme.inline_color(base.color()),
-                        inline,
-                    )
+                    if not settled:
+                        self._paint_inline(
+                            painter,
+                            block,
+                            top,
+                            bottom - top,
+                            theme.inline_color(base.color()),
+                            inline,
+                        )
                     painter.setPen(col.line)
                     if line == chunk.start_a:
                         painter.drawLine(0, int(top), width, int(top))
@@ -571,9 +580,13 @@ class DiffEditor(QPlainTextEdit):
             return
         lo = bisect_left(self._empty_starts, self.line_for_y(0))
         hi = bisect_right(self._empty_starts, self.line_for_y(height) + 1)
+        base = self.palette().base().color()
         for chunk in self._empty[lo:hi]:
             y = int(self.y_for_line(chunk.start_a))
-            painter.fillRect(0, y - 1, width, 2, colors[chunk.tag].line)
+            line = colors[chunk.tag].line
+            if chunk in self._dimmed:
+                line = theme.dimmed(line, base)
+            painter.fillRect(0, y - 1, width, 2, line)
 
     def line_height(self) -> float:
         return self.blockBoundingRect(self.document().firstBlock()).height() or 1.0

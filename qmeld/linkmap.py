@@ -80,6 +80,9 @@ class LinkMap(QWidget):
                 path.closeSubpath()
 
             col = colors[c.tag]
+            if self.view.is_settled(self.left, self.right, c):
+                base = eds[0].palette().base().color()
+                col = theme.ChunkColors(theme.dimmed(col.fill, base), theme.dimmed(col.line, base))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.fillPath(path, col.fill)
             if c == current:

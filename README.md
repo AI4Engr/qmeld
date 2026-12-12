@@ -20,6 +20,8 @@ change summary in the toolbar.*
 - Push, pull, copy above/below and delete for each change; merge all
   non-conflicting changes
 - Automatic merge that marks conflicting lines with `(??)`
+- In a three-way merge, changes you have already taken from a side or edited
+  fade, so what is left to decide keeps its colour
 - Next/previous change and conflict, find, go to line
 - Overview map beside each pane: every change at its place in the whole file,
   the visible part, the current change outlined, open conflicts in a stronger

@@ -54,3 +54,15 @@ def is_dark(base: QColor) -> bool:
 
 def chunk_colors(base: QColor) -> dict[str, ChunkColors]:
     return DARK if is_dark(base) else LIGHT
+
+
+def dimmed(color: QColor, base: QColor, keep: float = 0.3) -> QColor:
+    """``color`` faded towards the background, so a settled change recedes and
+    only the changes still to decide keep their colour."""
+    r = lambda a, b: int(round(a * keep + b * (1 - keep)))
+    return QColor(
+        r(color.red(), base.red()),
+        r(color.green(), base.green()),
+        r(color.blue(), base.blue()),
+        color.alpha(),
+    )
