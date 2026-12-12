@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from qmeld import theme
@@ -18,10 +18,13 @@ class ChunkMap(QWidget):
         self.view = view
         self.pane = pane
         self.chunks: list = []
+        self._pixmap: QPixmap | None = None
+        self._pixmap_key = None
         self.setFixedWidth(WIDTH)
 
     def set_chunks(self, chunks: list) -> None:
         self.chunks = chunks
+        self._pixmap = None
         self.update()
 
     def _editor(self):
@@ -30,18 +33,32 @@ class ChunkMap(QWidget):
     def _scale(self) -> float:
         return self.height() / max(1, self._editor().document().blockCount())
 
-    def paintEvent(self, event):
-        ed = self._editor()
-        painter = QPainter(self)
-        base = ed.palette().base()
+    def _render_chunks(self) -> QPixmap:
+        """The chunk marks only change with the chunks or the size, not with
+        scrolling, so they are drawn once and reused."""
+        dpr = self.devicePixelRatioF()
+        pix = QPixmap(self.size() * dpr)
+        pix.setDevicePixelRatio(dpr)
+        painter = QPainter(pix)
+        base = self._editor().palette().base()
         painter.fillRect(self.rect(), base)
         colors = theme.chunk_colors(base.color())
         scale = self._scale()
         for chunk in self.chunks:
             top = chunk.start_a * scale
             h = max(2.0, (chunk.end_a - chunk.start_a) * scale)
-            col = colors[chunk.tag]
-            painter.fillRect(QRectF(1, top, self.width() - 2, h), col.line)
+            painter.fillRect(QRectF(1, top, self.width() - 2, h), colors[chunk.tag].line)
+        painter.end()
+        return pix
+
+    def paintEvent(self, event):
+        ed = self._editor()
+        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount())
+        if self._pixmap is None or self._pixmap_key != key:
+            self._pixmap, self._pixmap_key = self._render_chunks(), key
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._pixmap)
+        scale = self._scale()
 
         first = ed.line_for_y(0)
         last = ed.line_for_y(ed.viewport().height())

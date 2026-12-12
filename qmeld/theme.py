@@ -44,6 +44,10 @@ def current_chunk_highlight(base: QColor) -> QColor:
     return CURRENT_CHUNK_DARK if is_dark(base) else CURRENT_CHUNK_LIGHT
 
 
+def inline_color(base: QColor) -> QColor:
+    return INLINE_DARK if is_dark(base) else INLINE_LIGHT
+
+
 def is_dark(base: QColor) -> bool:
     return base.lightness() < 128
 

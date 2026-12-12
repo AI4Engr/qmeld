@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 
-from PySide6.QtCore import QPoint, Signal
+from PySide6.QtCore import QPoint, QRectF, Signal
 from PySide6.QtGui import QFontDatabase, QPainter
 from PySide6.QtWidgets import QPlainTextEdit
 
@@ -24,6 +24,9 @@ class DiffEditor(QPlainTextEdit):
         self._empty_starts: list[int] = []
         self._empty: list = []
         self._current = None
+        #: Called as ``provider(first, last)`` -> {line: [(col_lo, col_hi)]}
+        #: for the visible lines, in UTF-16 columns (what Qt uses).
+        self.inline_provider = None
 
     def set_chunks(self, chunks) -> None:
         """``chunks``: sorted, non-overlapping, in this pane's line numbers."""
@@ -34,6 +37,18 @@ class DiffEditor(QPlainTextEdit):
         self._empty = [c for c in self._chunks if c.start_a == c.end_a]
         self._empty_starts = [c.start_a for c in self._empty]
         self.viewport().update()
+
+    def _paint_inline(self, painter, block, top, height, color, inline) -> None:
+        segments = inline.get(block.blockNumber())
+        layout = block.layout()
+        if not segments or layout is None or layout.lineCount() == 0:
+            return
+        line = layout.lineAt(0)
+        dx = self.contentOffset().x()
+        for lo, hi in segments:
+            x0 = line.cursorToX(lo)[0]
+            x1 = line.cursorToX(hi)[0]
+            painter.fillRect(QRectF(dx + x0, top, x1 - x0, height), color)
 
     def set_current_chunk(self, chunk) -> None:
         """Chunk (in this pane's coordinates) to highlight, or None."""
@@ -125,6 +140,11 @@ class DiffEditor(QPlainTextEdit):
         width = self.viewport().width()
         height = self.viewport().height()
         block = self.firstVisibleBlock()
+        inline = (
+            self.inline_provider(block.blockNumber(), self.line_for_y(height))
+            if self.inline_provider
+            else {}
+        )
         offset = self.contentOffset()
         while block.isValid():
             geo = self.blockBoundingGeometry(block).translated(offset)
@@ -145,6 +165,14 @@ class DiffEditor(QPlainTextEdit):
                             int(bottom - top),
                             theme.current_chunk_highlight(base.color()),
                         )
+                    self._paint_inline(
+                        painter,
+                        block,
+                        top,
+                        bottom - top,
+                        theme.inline_color(base.color()),
+                        inline,
+                    )
                     painter.setPen(col.line)
                     if line == chunk.start_a:
                         painter.drawLine(0, int(top), width, int(top))

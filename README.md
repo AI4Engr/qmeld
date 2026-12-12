@@ -4,9 +4,10 @@
 engine is Meld's own, vendored unchanged (see `qmeld/_vendor/UPSTREAM` for the
 pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
 
-Status: two- and three-way file comparison and merge. Folder comparison,
-version-control view, inline (character-level) highlighting and preferences
-are not done yet.
+Status: two- and three-way file comparison and merge, with character-level
+highlighting inside changed lines. Folder comparison, the version-control
+view, line numbers, find, syntax highlighting and preferences are not done
+yet.
 
 ## Install and run
 

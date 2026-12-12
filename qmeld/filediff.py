@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from bisect import bisect_right
 from functools import partial
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
@@ -12,6 +13,7 @@ from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
 from qmeld.fileio import FileInfo, save_file
 from qmeld.gutter import ActionGutter, ActionMode
+from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import ComparisonModel
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
@@ -78,6 +80,7 @@ class FileDiffView(QWidget):
             ed.verticalScrollBar().valueChanged.connect(self.queue_draw)
             ed.cursorPositionChanged.connect(self._update_cursor_chunk)
             ed.focused.connect(partial(self._set_focus_pane, i))
+            ed.inline_provider = partial(self.inline_segments, i)
             self.labels[i].setContentsMargins(4, 2, 4, 2)
             layout.addWidget(self.labels[i], 0, col)
             layout.addWidget(ed, 1, col)
@@ -140,8 +143,82 @@ class FileDiffView(QWidget):
             gutter.set_chunks(
                 list(differ.paired_all_single_changes(gutter.source, gutter.target))
             )
+        self._index_inline_chunks()
         self._update_cursor_chunk()
         self.queue_draw()
+
+    # -- inline (character-level) highlighting ------------------------------
+    #
+    # Meld highlights every replace chunk in the background. Here it is done
+    # lazily for the chunks on screen only, so the cost of an edit does not
+    # grow with the number of changes in the file.
+
+    def _lines_text(self, pane: int, start: int, end: int) -> str:
+        """Lines [start, end) like Meld's get_text between line iterators."""
+        lines = self.model.lines[pane]
+        text = "\n".join(lines[start:end])
+        return text + "\n" if start < end and end < len(lines) else text
+
+    def _index_inline_chunks(self) -> None:
+        """Replace chunks per (middle, other) pair, sorted for bisecting.
+
+        Chunks are monotonic in both panes, so one sort order serves both.
+        """
+        self._inline_chunks: dict[int, list] = {}
+        self._inline_starts: dict[int, tuple[list[int], list[int]]] = {}
+        self._inline_done: dict = {}
+        for other in (0,) if self.num_panes == 2 else (0, 2):
+            chunks = [
+                c
+                for c in self.model.differ.paired_all_single_changes(1, other)
+                if c.tag == "replace"
+            ]
+            self._inline_chunks[other] = chunks
+            self._inline_starts[other] = (
+                [c.start_a for c in chunks],
+                [c.start_b for c in chunks],
+            )
+
+    def _chunk_segments(self, other: int, chunk) -> dict[int, dict[int, list]]:
+        """``{pane: {line: [(col_lo, col_hi)]}}`` for one replace chunk."""
+        key = (other, chunk)
+        done = self._inline_done.get(key)
+        if done is not None:
+            return done
+        texts = (
+            self._lines_text(1, chunk.start_a, chunk.end_a),
+            self._lines_text(other, chunk.start_b, chunk.end_b),
+        )
+        ranges = inline_ranges(*texts)
+        result: dict[int, dict[int, list]] = {1: {}, other: {}}
+        for pane, first, text, rs in (
+            (1, chunk.start_a, texts[0], ranges[0]),
+            (other, chunk.start_b, texts[1], ranges[1]),
+        ):
+            lines = self.model.lines[pane]
+            for k, lo, hi in to_segments(text, rs):
+                line = first + k
+                result[pane].setdefault(line, []).append(
+                    (utf16_col(lines[line], lo), utf16_col(lines[line], hi))
+                )
+        self._inline_done[key] = result
+        return result
+
+    def inline_segments(self, pane: int, first: int, last: int) -> dict[int, list]:
+        """Highlight columns for lines ``first..last`` of ``pane``."""
+        out: dict[int, list] = {}
+        for other, chunks in self._inline_chunks.items():
+            if pane not in (1, other):
+                continue
+            starts = self._inline_starts[other][0 if pane == 1 else 1]
+            i = max(bisect_right(starts, first) - 1, 0)
+            while i < len(chunks) and starts[i] <= last:
+                chunk = chunks[i]
+                end = chunk.end_a if pane == 1 else chunk.end_b
+                if end > first:
+                    out.update(self._chunk_segments(other, chunk)[pane])
+                i += 1
+        return out
 
     def queue_draw(self, *_ignored) -> None:
         """Repaint everything that depends on scroll position or chunks."""
