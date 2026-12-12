@@ -7,11 +7,11 @@ from functools import partial
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QTextCursor
-from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QMessageBox, QWidget
 
 from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
-from qmeld.fileio import FileInfo, save_file
+from qmeld.fileio import FileInfo, changed_on_disk, save_file
 from qmeld.findbar import FindBar
 from qmeld.gutter import ActionGutter, ActionMode
 from qmeld import syntax, theme
@@ -668,7 +668,21 @@ class FileDiffView(QWidget):
         if not path:
             return False
         ed = self.editors[pane]
-        save_file(path, ed.text(), self.infos[pane])
+        info = self.infos[pane]
+        if path == self.paths[pane] and changed_on_disk(path, info) and not self.confirm_overwrite(path):
+            return False
+        try:
+            save_file(path, ed.text(), info)
+        except UnicodeEncodeError as err:
+            self.report_error(
+                "Cannot save",
+                f"{os.path.basename(path)} is encoded as {info.encoding}, which cannot store "
+                f"“{err.object[err.start:err.end]}”. Nothing was written.",
+            )
+            return False
+        except OSError as err:
+            self.report_error("Cannot save", f"{path}\n\n{err.strerror or err}")
+            return False
         renamed = path != self.paths[pane]
         self.paths[pane] = path
         self.saved_panes.add(pane)
@@ -679,6 +693,24 @@ class FileDiffView(QWidget):
             self.set_syntax_highlighting(True)
         self.saved.emit(pane)
         return True
+
+    def confirm_overwrite(self, path: str) -> bool:
+        """The file changed on disk since it was read: overwrite it anyway?"""
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "File changed on disk",
+            f"{path} was modified by another program after it was opened.\n"
+            "Saving now replaces those changes.",
+            parent=self,
+        )
+        ok = box.addButton("&Overwrite", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def report_error(self, title: str, text: str) -> None:
+        QMessageBox.critical(self, title, text)
 
     def save_as(self, pane: int) -> bool:
         """Ask for a file name and write the pane there."""
