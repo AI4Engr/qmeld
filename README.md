@@ -18,6 +18,10 @@ against HEAD or a conflict as a three-way merge, and runs add, unstage,
 commit, revert, remove, resolve, pull and push with the output in a console.
 Text panes scroll by pixels, and mouse wheel scrolling is eased (the easing can
 be switched off in Preferences); touchpads follow the fingers exactly.
+A toolbar (View > Show Toolbar) follows the current tab. Each text pane has
+its full path above it and a status strip below: a Display menu (line
+numbers, whitespace, syntax highlighting), encoding, language and cursor
+position.
 
 ## Install and run
 
