@@ -43,15 +43,40 @@ def available() -> bool:
     return get_lexer_for_filename is not None
 
 
+def _skip_plugin_scan() -> None:
+    """Pygments looks for third-party lexer plugins on every lookup by file name,
+    reading the metadata of every installed package (about 40 ms the first time).
+    qmeld highlights with the lexers Pygments ships."""
+    try:
+        # pygments.lexers swaps itself for a lazy module; the functions keep
+        # the namespace of the original, which is where the name is looked up.
+        from pygments.lexers import find_lexer_class_for_filename
+
+        find_lexer_class_for_filename.__globals__["find_plugin_lexers"] = lambda: iter(())
+    except (ImportError, AttributeError, KeyError):
+        pass
+
+
+if available():
+    _skip_plugin_scan()
+
+
+@lru_cache(maxsize=512)
+def _lexer_class(name: str):
+    """The file name is matched against every lexer's patterns (about 25 ms);
+    the status labels ask again on every state change, so remember the answer."""
+    try:
+        return type(get_lexer_for_filename(name))
+    except ClassNotFound:
+        return None
+
+
 def lexer_for(path: str | None):
     """A Pygments lexer for the file name, or None (unknown or plain text)."""
     if not available() or not path:
         return None
-    try:
-        lexer = get_lexer_for_filename(os.path.basename(path))
-    except ClassNotFound:
-        return None
-    return None if isinstance(lexer, TextLexer) else lexer
+    cls = _lexer_class(os.path.basename(path))
+    return None if cls is None or issubclass(cls, TextLexer) else cls()
 
 
 def lex_lines(lexer, lines: list[str]) -> list[list[tuple[int, int, object]]]:

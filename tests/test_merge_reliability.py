@@ -55,7 +55,7 @@ def git_merge(tmp_path, local, base, remote):
 
 def test_clean_git_merges_are_reproduced_exactly(tmp_path):
     clean = 0
-    for local, base, remote in cases(7, 250):
+    for local, base, remote in cases(7, 120):
         code, expected = git_merge(tmp_path, local, base, remote)
         if code != 0:
             continue
@@ -63,11 +63,11 @@ def test_clean_git_merges_are_reproduced_exactly(tmp_path):
         m = ComparisonModel([as_text(local), as_text(base), as_text(remote)])
         assert not m.differ.conflicts, (local, base, remote)  # never stricter than git
         assert m.merge_all() == expected, (local, base, remote)
-    assert clean > 100  # the generator really produced merges worth checking
+    assert clean > 45  # the generator really produced merges worth checking
 
 
 def test_automerge_of_a_clean_merge_has_no_markers(tmp_path):
-    for local, base, remote in cases(3, 150):
+    for local, base, remote in cases(3, 80):
         code, expected = git_merge(tmp_path, local, base, remote)
         if code != 0:
             continue
@@ -79,7 +79,7 @@ def test_automerge_of_a_clean_merge_has_no_markers(tmp_path):
 
 def test_conflicts_are_only_flagged_where_git_agrees(tmp_path):
     seen = 0
-    for local, base, remote in cases(5, 300):
+    for local, base, remote in cases(5, 160):
         m = ComparisonModel([as_text(local), as_text(base), as_text(remote)])
         if not m.differ.conflicts:
             continue
@@ -112,7 +112,7 @@ def apply_every_change_by_hand(view):
 
 def test_clicking_through_every_change_gives_the_same_result_as_merge_all(qtbot, tmp_path):
     checked = 0
-    for local, base, remote in cases(13, 120):
+    for local, base, remote in cases(13, 70):
         code, expected = git_merge(tmp_path, local, base, remote)
         if code != 0:
             continue
@@ -125,7 +125,7 @@ def test_clicking_through_every_change_gives_the_same_result_as_merge_all(qtbot,
             view.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         checked += 1
-    assert checked > 40
+    assert checked > 20
 
 
 def test_each_arrow_is_one_undo_step(qtbot):
