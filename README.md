@@ -57,6 +57,15 @@ change summary in the toolbar.*
   files while scanning, and Stop (Esc) shows what was compared so far
 - Filter and comparison options are remembered
 
+### Sessions
+- File > Save Session… writes the comparisons that are open (files, folders,
+  repositories) and the ignore options to a small `.qmeld` file; File > Open
+  Session… or `qmeld work.qmeld` opens them again, each in its own tab.
+- Only paths and options are stored, never file contents or unsaved edits, and
+  paths are relative to the session file, so it can be kept in a repository.
+  Folder comparisons also keep their flags and which kinds of rows are shown
+  (the name and text filter lists stay your personal setting).
+
 ### HTML reports
 - File > Export as HTML… writes the current file or folder comparison (unsaved
   edits included) as one self-contained page: light colours that also print,

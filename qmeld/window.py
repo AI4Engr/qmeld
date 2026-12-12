@@ -19,7 +19,7 @@ from qmeld.startpage import StartPage, remember
 from qmeld.vcview import VcView
 from qmeld.vctree import DiffPlan
 from qmeld.fileio import FileInfo, load_file, looks_binary
-from qmeld.prefs import apply_color_scheme, load_editor_prefs, settings
+from qmeld.prefs import apply_color_scheme, load_editor_prefs, load_scan_options, settings
 
 
 def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
@@ -225,6 +225,108 @@ class CompareWindow(QMainWindow):
         )
         if paths:
             self.open_paths(paths)
+
+    # -- sessions -------------------------------------------------------------
+
+    def session_snapshot(self):
+        """The comparisons open now, as a ``Session`` (None for ones that cannot be
+        saved: blank panes, panes without a file)."""
+        from qmeld import session
+        from qmeld.dirtree import STATUS_FILTER_STATES
+
+        items = []
+        for w in self._widgets():
+            if isinstance(w, FileDiffView):
+                if all(w.paths):
+                    items.append(session.Item("file", list(w.paths)))
+            elif isinstance(w, DirView):
+                opts = w.options
+                folder = {k: bool(getattr(opts, k)) for k in session.FOLDER_FLAGS}
+                folder["status"] = [
+                    k for k, states in STATUS_FILTER_STATES.items() if states & set(opts.state_filters)
+                ]
+                items.append(session.Item("folder", list(w.roots), folder))
+            elif isinstance(w, VcView):
+                items.append(session.Item("repository", [w.vc.location]))
+        return session.Session(items, self.compare_options)
+
+    def save_session(self, path: str | None = None) -> bool:
+        from qmeld import session
+
+        snapshot = self.session_snapshot()
+        if not snapshot.items:
+            QMessageBox.information(self, "Save session", "There is no comparison open to save.")
+            return False
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save Session", os.path.join(self._start_dir(), "comparison" + session.SUFFIX),
+                f"qmeld session (*{session.SUFFIX})",
+            )
+            if not path:
+                return False
+            if not os.path.splitext(path)[1]:
+                path += session.SUFFIX
+        try:
+            session.save_session(path, snapshot)
+        except OSError as err:
+            QMessageBox.critical(self, "Cannot save", f"{path}\n\n{err.strerror or err}")
+            return False
+        return True
+
+    def open_session(self, path: str | None = None) -> list[QWidget]:
+        """Open every comparison of a session in tabs. Returns the new views;
+        what could not be opened is listed in one message."""
+        from qmeld import session
+        from qmeld.dirtree import STATUS_FILTER_STATES
+
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Open Session", self._start_dir(), f"qmeld session (*{session.SUFFIX});;All files (*)"
+            )
+            if not path:
+                return []
+        try:
+            loaded = session.load_session(path)
+        except (OSError, session.SessionError) as err:
+            detail = err.strerror if isinstance(err, OSError) and err.strerror else err
+            QMessageBox.critical(self, "Cannot open session", f"{path}\n\n{detail}")
+            return []
+        self.use_compare_options(loaded.options)
+        opened: list[QWidget] = []
+        problems: list[str] = []
+        for item in loaded.items:
+            missing = [p for p in item.paths if not os.path.exists(p)]
+            if missing:
+                problems.append(f"{missing[0]} does not exist")
+                continue
+            if item.kind == "folder":
+                opts = load_scan_options()
+                for flag in session.FOLDER_FLAGS:
+                    if flag in item.folder:
+                        setattr(opts, flag, item.folder[flag])
+                if "status" in item.folder:
+                    opts.state_filters = frozenset().union(
+                        frozenset(), *(STATUS_FILTER_STATES[k] for k in item.folder["status"])
+                    )
+                view = DirView(item.paths, opts)
+                self.add_tab(view)
+                view.refresh()
+            elif item.kind == "repository":
+                view = self.open_repository(item.paths[0])
+            else:
+                view = self.open_files(item.paths)
+            if view is None:
+                problems.append(f"{item.paths[0]} could not be opened")
+            else:
+                opened.append(view)
+        if problems:
+            QMessageBox.warning(
+                self, "Open session",
+                "Some comparisons were not opened:\n\n" + "\n".join(problems),
+            )
+        if opened:
+            self.tabs.setCurrentWidget(opened[0])
+        return opened
 
     def export_html(self, path: str | None = None, only_differences: bool | None = None) -> bool:
         """Write the current comparison as an HTML page. Without arguments the
@@ -457,6 +559,10 @@ class CompareWindow(QMainWindow):
         self.open_files_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_files_action.triggered.connect(self.ask_files)
         self.open_folders_action = QAction("Compare &Folders…", self)
+        self.save_session_action = QAction("&Save Session…", self)
+        self.save_session_action.triggered.connect(lambda: self.save_session())
+        self.open_session_action = QAction("Open Sess&ion…", self)
+        self.open_session_action.triggered.connect(lambda: self.open_session())
         self.export_html_action = QAction("&Export as HTML…", self)
         self.export_html_action.triggered.connect(lambda: self.export_html())
         self.open_folders_action.triggered.connect(self.ask_folders)
@@ -559,6 +665,8 @@ class CompareWindow(QMainWindow):
         self.file_menu.addAction(self.new_comparison_action)
         self.file_menu.addAction(self.open_files_action)
         self.file_menu.addAction(self.open_folders_action)
+        self.file_menu.addAction(self.open_session_action)
+        self.file_menu.addAction(self.save_session_action)
         self.file_menu.addSeparator()
         if isinstance(w, (FileDiffView, DirView)):
             self.file_menu.addAction(self.export_html_action)
@@ -885,9 +993,10 @@ class CompareWindow(QMainWindow):
 
     @property
     def compare_options(self) -> CompareOptions:
-        checked = self.space_group.checkedAction()
+        # (the group's own checkedAction() is stale after use_compare_options)
+        space = next((mode for mode, act in self.space_actions.items() if act.isChecked()), "none")
         return CompareOptions(
-            space=checked.data() if checked is not None else "none",
+            space=space,
             ignore_case=self.ignore_case_action.isChecked(),
             ignore_blank_lines=self.ignore_blank_action.isChecked(),
         )
@@ -897,7 +1006,11 @@ class CompareWindow(QMainWindow):
         actions = (*self.space_actions.values(), self.ignore_case_action, self.ignore_blank_action)
         for act in actions:
             act.blockSignals(True)
-        self.space_actions[options.space].setChecked(True)
+        # With the signals blocked the group does not uncheck the old choice itself.
+        self.space_group.setExclusive(False)
+        for mode, act in self.space_actions.items():
+            act.setChecked(mode == options.space)
+        self.space_group.setExclusive(True)
         self.ignore_case_action.setChecked(options.ignore_case)
         self.ignore_blank_action.setChecked(options.ignore_blank_lines)
         for act in actions:

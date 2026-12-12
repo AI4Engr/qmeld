@@ -6,6 +6,8 @@ Exit status (so qmeld can be a ``git mergetool`` with ``trustExitCode``):
 * 1  3-way comparison closed without saving the middle pane
 * 2  usage or file error
 
+A single ``*.qmeld`` argument opens that saved session.
+
 Arguments may also be folders (2 or 3 of them) for a folder comparison.
 """
 from __future__ import annotations
@@ -25,7 +27,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         "files",
         nargs="*",
         metavar="PATH",
-        help="2 or 3 files or folders; or one folder in a git repository to "
+        help="2 or 3 files or folders; a *.qmeld session file; or one folder in a git repository to "
         "see its changes; none opens the New comparison page",
     )
     p.add_argument(
@@ -53,6 +55,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     args = p.parse_args(argv)
     args.vc = None
+    args.session = None
+    if len(args.files) == 1 and args.files[0].lower().endswith(".qmeld") and os.path.isfile(args.files[0]):
+        if args.html or args.output or args.auto_merge:
+            p.error("a session file cannot be combined with --html, --output or --auto-merge")
+        args.session = os.path.abspath(args.files[0])
+        args.start_page = False
+        args.folders = False
+        return args
     if args.html_only_differences and not args.html:
         p.error("--html-only-differences needs --html")
     if args.html and (args.output or args.auto_merge or not args.files or len(args.files) == 1):
@@ -189,6 +199,13 @@ def main(argv=None) -> int:
     from qmeld.prefs import apply_color_scheme
 
     apply_color_scheme()
+    if args.session:
+        win = CompareWindow()
+        win.show()
+        if not win.open_session(args.session):
+            return 2
+        app.exec()
+        return 0
     try:
         view = build_view(args)
     except OSError as e:
