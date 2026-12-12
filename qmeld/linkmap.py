@@ -12,7 +12,7 @@ from qmeld import theme
 
 # Rounded corner radius for changes whose other end is off-screen.
 RADIUS = 3
-WIDTH = 40
+WIDTH = 28
 
 
 class LinkMap(QWidget):

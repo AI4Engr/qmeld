@@ -34,6 +34,8 @@ def block_lines(editor: DiffEditor) -> list[str]:
 class FileDiffView(QWidget):
     #: Emitted when any pane's modified flag or path changes.
     state_changed = Signal()
+    #: Emitted when the "change 2 of 8" summary may have changed.
+    progress_changed = Signal()
     #: Emitted with the pane number after that pane was written to disk.
     saved = Signal(int)
 
@@ -68,6 +70,9 @@ class FileDiffView(QWidget):
         #: Times an edit could not be applied incrementally (should stay 0).
         self.resync_count = 0
         self._syncing = False
+        #: Names of the panes in a merge (Local, Result, Remote), or None.
+        self.roles: list[str] | None = None
+        self._read_only: set[int] = set()
 
         self._chunk_timer = QTimer(self)
         self._chunk_timer.setSingleShot(True)
@@ -124,6 +129,7 @@ class FileDiffView(QWidget):
         self._update_labels()
         self._make_actions()
         if auto_merge and n == 3:
+            self.set_roles(["Local", "Result", "Remote"])
             # Only the merge result is edited; it differs from any file on disk.
             self.set_read_only([0, 2])
             self.editors[1].document().setModified(True)
@@ -186,6 +192,10 @@ class FileDiffView(QWidget):
             label.setText(text)
             label.setToolTip(name or "")
             self.headers[i].save_button.setEnabled(self.is_modified(i))
+            role = (self.roles[i] if self.roles else "")
+            if i in self._read_only:
+                role = f"{role} · read only" if role else "Read only"
+            self.headers[i].set_role(role, accent=bool(self.roles) and i == 1)
             lexer = syntax.lexer_for(name)
             self.statuses[i].set_file(
                 self.infos[i].encoding, self.infos[i].eol, lexer.name if lexer else "Plain Text"
@@ -194,6 +204,23 @@ class FileDiffView(QWidget):
     def _save_pane(self, pane: int) -> None:
         if not self.save(pane):
             self.save_as(pane)
+
+    def set_roles(self, roles: list[str] | None) -> None:
+        """Name the panes of a merge; shown in the box above each one."""
+        self.roles = roles
+        self._update_labels()
+
+    def progress_text(self) -> str:
+        """"Change 2 of 8 · 1 conflict", for the toolbar."""
+        total = self.model.differ.diff_count()
+        if total == 0:
+            return "No changes"
+        cur = self.cursor_chunk
+        text = f"Change {cur + 1} of {total}" if cur is not None else f"{total} changes"
+        conflicts = len(self.model.differ.conflicts)
+        if conflicts:
+            text += f" · {conflicts} conflict{'s' if conflicts != 1 else ''}"
+        return text
 
     def _update_position(self, pane: int) -> None:
         cur = self.editors[pane].textCursor()
@@ -304,6 +331,7 @@ class FileDiffView(QWidget):
         for i, ed in enumerate(self.editors):
             ed.set_current_chunk(self.model.pane_chunk(self.cursor_chunk, i))
         self.queue_draw()
+        self.progress_changed.emit()
 
     def current_chunk_for(self, from_pane: int, to_pane: int):
         """The cursor's change, as seen from ``from_pane`` towards ``to_pane``."""
@@ -525,8 +553,10 @@ class FileDiffView(QWidget):
     def set_read_only(self, panes) -> None:
         """Make panes uneditable (repository copies): typing and chunk actions."""
         panes = set(panes)
+        self._read_only = panes
         for i, ed in enumerate(self.editors):
             ed.setReadOnly(i in panes)
+        self._update_labels()
 
     def replace_chunk(self, src: int, dst: int, chunk) -> None:
         if self.editors[dst].isReadOnly():
@@ -607,6 +637,8 @@ class FileDiffView(QWidget):
         self.paths[1] = path
         if info is not None:
             self.infos[1] = info
+        if self.num_panes == 3 and self.roles is None:
+            self.set_roles(["Local", "Result", "Remote"])
         self._update_labels()
         self.state_changed.emit()
 

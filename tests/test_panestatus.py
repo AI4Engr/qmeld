@@ -93,3 +93,38 @@ def test_default_editor_font_is_monospace():
     from qmeld.editor import default_font
 
     assert default_font().pointSize() > 0
+
+
+def test_merge_panes_are_named_and_progress_is_summarised(qtbot, tmp_path):
+    v = FileDiffView(["a\nx\n", "a\n", "a\ny\n"], [None, str(tmp_path / "out.txt"), None])
+    qtbot.addWidget(v)
+    assert v.roles is None and v.progress_text().startswith(("Change", "1 change", "2 change"))
+    v.set_merge_output(str(tmp_path / "out.txt"))
+    assert v.roles == ["Local", "Result", "Remote"]
+    assert v.headers[0].role.text() == "Local" and v.headers[1].role.text() == "Result"
+    v.set_read_only([0, 2])
+    assert v.headers[0].role.text() == "Local · read only"
+    assert v.headers[1].role.text() == "Result"
+
+
+def test_plain_comparison_has_no_role_names_and_no_changes_message(qtbot):
+    v = FileDiffView(["same\n", "same\n"])
+    qtbot.addWidget(v)
+    assert not v.headers[0].role.isVisible() and v.progress_text() == "No changes"
+
+
+def test_progress_label_in_the_toolbar_follows_the_cursor(qtbot):
+    v = FileDiffView(["a\nb\nc\nd\n", "a\nB\nc\nD\n"])
+    w = CompareWindow(v)
+    qtbot.addWidget(w)
+    w.show()
+    assert "2 change" in w.progress.text()
+    v.next_diff()
+    assert w.progress.text().startswith("Change 1 of 2")
+
+
+def test_gutter_buttons_explain_themselves(qtbot):
+    v = FileDiffView(["a\nb\n", "a\nc\n"])
+    qtbot.addWidget(v)
+    chunk = v.gutters[0].chunks[0]
+    assert "right" in v.gutters[0]._tip(chunk) and "left" in v.gutters[1]._tip(chunk)

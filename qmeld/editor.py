@@ -545,6 +545,8 @@ class DiffEditor(QPlainTextEdit):
                             int(bottom - top),
                             theme.current_chunk_highlight(base.color()),
                         )
+                        # a bar on the edge marks it for anyone who misses the tint
+                        painter.fillRect(0, int(top), 3, int(bottom - top), col.line.darker(135))
                     self._paint_inline(
                         painter,
                         block,

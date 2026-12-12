@@ -3,7 +3,7 @@ name caption above it."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QPainter
+from PySide6.QtGui import QAction, QPainter, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QStyle, QToolButton, QWidget
 
 #: Python codec name -> what to call it. Unknown ones are shown upper-cased.
@@ -71,6 +71,20 @@ class PaneStatus(QWidget):
             layout.addWidget(label)
         self.position.setMinimumWidth(self.fontMetrics().horizontalAdvance("Ln 99999, Col 999"))
         self.set_position(1, 1)
+        self._dim()
+
+    def _dim(self) -> None:
+        """Quieter than the text: the status strip is for glancing at."""
+        quiet = self.palette().color(QPalette.ColorRole.PlaceholderText)
+        for label in (self.encoding, self.language, self.position):
+            pal = label.palette()
+            pal.setColor(QPalette.ColorRole.WindowText, quiet)
+            label.setPalette(pal)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == event.Type.PaletteChange and hasattr(self, "position"):
+            self._dim()
 
     def set_display_actions(self, actions: list[QAction]) -> None:
         self.menu.clear()
@@ -105,19 +119,36 @@ class PaneHeader(QWidget):
         self.box.setObjectName("path-box")
         inner = QHBoxLayout(self.box)
         inner.setContentsMargins(8, 3, 8, 3)
+        #: Local / Result / Remote and "read only"; hidden when there is nothing to say.
+        self.role = QLabel(self.box)
+        self.role.setObjectName("role")
+        self.role.hide()
+        inner.addWidget(self.role)
         self.label = ElidedLabel(self.box)
-        inner.addWidget(self.label)
+        inner.addWidget(self.label, 1)
         layout.addWidget(self.save_button)
         layout.addWidget(self.box, 1)
         self.save_button.clicked.connect(self.save_clicked)
+        policy = self.save_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)  # the path box must not jump
+        self.save_button.setSizePolicy(policy)
         self.setStyleSheet(
             """
             QToolButton, #path-box {
                 border: 1px solid palette(mid); border-radius: 6px; background: palette(button);
             }
-            QToolButton { padding: 3px 6px; }
-            QToolButton:hover { background: palette(midlight); }
+            QToolButton { padding: 3px 6px; border-color: transparent; background: transparent; }
+            QToolButton:hover { background: palette(midlight); border-color: palette(mid); }
             QToolButton:pressed { background: palette(mid); }
-            QToolButton:disabled { background: transparent; }
+            #path-box[accent="true"] { border: 1px solid palette(highlight); }
+            #role { font-weight: bold; color: palette(highlight); padding-right: 6px; }
             """
         )
+
+    def set_role(self, text: str, accent: bool = False) -> None:
+        """The pane's part in a merge ("Local", "Result", "Remote")."""
+        self.role.setText(text)
+        self.role.setVisible(bool(text))
+        self.box.setProperty("accent", accent)
+        self.box.style().unpolish(self.box)
+        self.box.style().polish(self.box)

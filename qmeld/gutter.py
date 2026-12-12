@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from qmeld import theme
 
-WIDTH = 26
+WIDTH = 20
 
 
 class ActionMode(enum.Enum):
@@ -166,7 +166,20 @@ class ActionGutter(QWidget):
         chunk = self._chunk_at(event.position())
         if chunk != self._hover:
             self._hover = chunk
+            self.setToolTip(self._tip(chunk))
             self.update()
+
+    def _tip(self, chunk) -> str:
+        """What the button under the pointer does (the arrows alone are cryptic)."""
+        if chunk is None:
+            return ""
+        action = classify_action(chunk, self.view.action_mode)
+        side = "right" if self.target > self.source else "left"
+        if action == ActionMode.Delete:
+            return "Delete this change (Shift)"
+        if action == ActionMode.Insert:
+            return f"Insert this change in the {side} pane"
+        return f"Replace the {side} pane's text with this change"
 
     def leaveEvent(self, event):
         if self._hover is not None:

@@ -5,9 +5,9 @@ import os
 import sys
 from functools import partial
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QAction, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
 from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
@@ -96,6 +96,7 @@ class CompareWindow(QMainWindow):
             )
             widget.set_syntax_highlighting(self.syntax)
             widget.state_changed.connect(self._update_titles)
+            widget.progress_changed.connect(self._update_progress)
             widget.saved.connect(lambda _pane, w=widget: self._file_saved(w))
         elif isinstance(widget, DirView):
             widget.open_requested.connect(
@@ -350,17 +351,19 @@ class CompareWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.toolbar.setFloatable(False)
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.toolbar.setIconSize(QSize(18, 18))
+        #: "Change 2 of 8 · 1 conflict"; rebuilt with the toolbar (clear() deletes it).
+        self.progress: QLabel | None = None
         self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         if self.custom_header:
             self.toolbar.setStyleSheet(
                 """
                 QToolBar { border: 0; background: transparent; spacing: 4px; }
                 QToolBar::separator { width: 8px; background: transparent; }
-                QToolButton { border: 1px solid palette(mid); border-radius: 6px;
-                              background: palette(button); padding: 4px 7px; }
-                QToolButton:hover { background: palette(midlight); }
+                QToolButton { border: 1px solid transparent; border-radius: 6px;
+                              background: transparent; padding: 5px 7px; }
+                QToolButton:hover { background: palette(midlight); border-color: palette(mid); }
                 QToolButton:pressed { background: palette(mid); }
-                QToolButton:disabled { border-color: transparent; background: transparent; }
                 """
             )
             self.setContentsMargins(1, 1, 1, 1)  # room for the outline (paintEvent)
@@ -425,8 +428,14 @@ class CompareWindow(QMainWindow):
         settings().setValue("view/toolbar", show)
         self.toolbar.setVisible(show)
 
+    def _update_progress(self, *_args) -> None:
+        view = self.view
+        if self.progress is not None and view is not None:
+            self.progress.setText(view.progress_text())
+
     def _fill_toolbar(self, w: QWidget | None) -> None:
         self.toolbar.clear()
+        self.progress = None
         if isinstance(w, FileDiffView):
             names, lookup = self.FILE_TOOLS, self._file_tool
         elif isinstance(w, DirView):
@@ -462,6 +471,13 @@ class CompareWindow(QMainWindow):
                 tip = act.text().replace("&", "")
                 keys = act.shortcut().toString() or act.toolTip() if name in ("undo", "redo") else act.shortcut().toString()
                 button.setToolTip(f"{tip} ({keys})" if keys else tip)
+        if isinstance(w, FileDiffView):
+            self.toolbar.addSeparator()
+            self.progress = QLabel()
+            self.progress.setContentsMargins(6, 0, 4, 0)
+            self.progress.setEnabled(False)  # drawn in the quiet colour
+            self.toolbar.addWidget(self.progress)
+            self._update_progress()
 
     @staticmethod
     def _tool_of(view, name: str) -> QAction | None:
