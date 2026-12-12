@@ -41,6 +41,8 @@ change summary in the toolbar.*
 - Copy to the neighbouring folder; delete to the trash
 - Open a file comparison in a tab (Enter)
 - Summary line: files shown, modified, and present in one folder only
+- File contents are compared several at a time; the status line counts the
+  files while scanning, and Stop (Esc) shows what was compared so far
 - Filter and comparison options are remembered
 
 ### Git

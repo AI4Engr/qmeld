@@ -15,9 +15,11 @@ from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeySequence, QStandar
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGridLayout,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QPushButton,
     QStyle,
     QTreeView,
     QWidget,
@@ -117,7 +119,17 @@ class DirView(QWidget):
             grid.addWidget(self._labels[i], 0, i)
             grid.addWidget(self.views[i], 1, i)
             grid.setColumnStretch(i, 1)
-        grid.addWidget(self.status, 2, 0, 1, self.num_panes)
+        self.stop_button = QPushButton("Stop", self)
+        self.stop_button.setToolTip("Stop scanning and show what was compared so far (Esc)")
+        self.stop_button.clicked.connect(self.stop_scan)
+        self.stop_button.hide()
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(4, 0, 4, 2)
+        bottom.addWidget(self.status, 1)
+        bottom.addWidget(self.stop_button)
+        grid.addLayout(bottom, 2, 0, 1, self.num_panes)
+        #: Set when the last scan was stopped before it finished.
+        self.scan_stopped = False
 
         style = self.style()
         self._dir_icon = style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
@@ -183,6 +195,7 @@ class DirView(QWidget):
             self._actions[name] = act
 
         add("refresh", "&Refresh", "F5", self.refresh)
+        add("stop", "&Stop Scanning", "Escape", self.stop_scan)
         add("compare", "&Compare", "Return", self.activate_selection)
         add("next-change", "Next Change", "Alt+Down", lambda: self.goto_change(1))
         add("previous-change", "Previous Change", "Alt+Up", lambda: self.goto_change(-1))
@@ -337,6 +350,8 @@ class DirView(QWidget):
         self.comparison = DirComparison(self.roots, self.options)
         self._steps = self.comparison.scan()
         self.scanning = True
+        self.scan_stopped = False
+        self.stop_button.show()
         self.status_changed.emit("Scanning…")
         self.status.setText("Scanning…")
         self._timer.start()
@@ -362,9 +377,21 @@ class DirView(QWidget):
             return
         self._timer.start()
 
+    def stop_scan(self) -> None:
+        """Give up on the rest of the scan and show what was compared so far."""
+        if not self.scanning:
+            return
+        self._timer.stop()
+        if self._steps is not None:
+            self._steps.close()
+        self.scan_stopped = True
+        self.comparison.update_state(self.comparison.root)
+        self._finish_scan()
+
     def _finish_scan(self) -> None:
         self.scanning = False
         self._steps = None
+        self.stop_button.hide()
         self._populate()
         self.scan_finished.emit()
 
@@ -429,12 +456,14 @@ class DirView(QWidget):
     def _set_final_status(self) -> None:
         cmp = self.comparison
         n_problems = len(cmp.problems)
-        if cmp.identical() and not n_problems:
+        if cmp.identical() and not n_problems and not self.scan_stopped:
             text = "Folders are identical"
         else:
             text = self.summary_text()
         if n_problems:
             text += f" — {n_problems} name problem(s)"
+        if self.scan_stopped:
+            text = f"Stopped: {text}. Folders not reached are shown empty; F5 scans again"
         self.status.setText(text)
         self.status_changed.emit(text)
 

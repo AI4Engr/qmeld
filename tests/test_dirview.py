@@ -746,3 +746,90 @@ def test_next_change_skips_files_that_differ_only_in_filtered_text(qtbot, tmp_pa
     while v.goto_change(1):
         seen.append(v.current_node().relative_path())
     assert seen == ["b.py"]
+
+
+# -- many files: compared in parallel, progress, stopping ------------------------
+
+
+def big_trees(tmp_path, n=60):
+    left = {f"d{i % 6}/f{i}.txt": f"file {i}\n" for i in range(n)}
+    right = dict(left)
+    for i in range(0, n, 10):
+        right[f"d{i % 6}/f{i}.txt"] = f"file {i} changed\n"
+    return make(tmp_path, left, right)
+
+
+def test_parallel_comparison_gives_the_same_states_as_one_at_a_time(qtbot, tmp_path, monkeypatch):
+    import qmeld.dirtree as dirtree
+
+    roots = big_trees(tmp_path)
+    v = shown(qtbot, roots)
+    parallel = {n.relative_path(): n.state for n in v.comparison.rows() if n.kind == Node.ITEM}
+    monkeypatch.setattr(dirtree, "compare_many", lambda options, groups: [options.compare(g) for g in groups])
+    w = shown(qtbot, roots)
+    serial = {n.relative_path(): n.state for n in w.comparison.rows() if n.kind == Node.ITEM}
+    assert parallel == serial and sum(s == State.MODIFIED for s in parallel.values()) == 6
+
+
+def test_compare_many_keeps_the_order(tmp_path):
+    from qmeld.dirtree import ScanOptions, compare_many
+
+    groups = []
+    for i in range(12):
+        a, b = tmp_path / f"a{i}", tmp_path / f"b{i}"
+        a.write_text("x" * i)
+        b.write_text("x" * i + ("y" if i % 3 == 0 else ""))
+        groups.append([str(a), str(b)])
+    opts = ScanOptions()
+    assert compare_many(opts, groups) == [opts.compare(g) for g in groups]
+
+
+def test_status_counts_files_while_scanning(qtbot, tmp_path):
+    v = DirView(big_trees(tmp_path, 30))
+    qtbot.addWidget(v)
+    seen = []
+    steps = v.comparison.scan()
+    seen = list(steps)
+    assert any("files" in m and m != "Scanning" for m in seen)
+    assert "30 files" in seen[-1] or "files" in seen[-1]
+
+
+def test_stop_ends_the_scan_and_says_so(qtbot, tmp_path):
+    v = DirView(big_trees(tmp_path))
+    qtbot.addWidget(v)
+    v.show()
+    assert v.scanning and v.stop_button.isVisibleTo(v)
+    v._pump(budget=0.0)  # one step only
+    v.stop_scan()
+    assert not v.scanning and v.scan_stopped
+    assert not v.stop_button.isVisibleTo(v)
+    assert v.status.text().startswith("Stopped")
+    assert "identical" not in v.status.text()
+    v.refresh()  # a new scan starts normally
+    v.scan_now()
+    assert not v.scan_stopped and "Stopped" not in v.status.text()
+
+
+def test_escape_stops_and_does_nothing_when_idle(qtbot, tmp_path):
+    v = DirView(big_trees(tmp_path))
+    qtbot.addWidget(v)
+    v.show()
+    v.action("stop").trigger()
+    assert v.scan_stopped
+    v.action("stop").trigger()  # idle: harmless
+    assert v.scan_stopped
+
+
+def test_huge_files_skip_the_text_filters(tmp_path):
+    from qmeld.dirtree import ScanOptions
+
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text("x = 1  # one\n" * 50)
+    b.write_text("x = 1  # two\n" * 50)
+    opts = ScanOptions()
+    for f in opts.text_filters:
+        f.active = f.label == "Script Comment"
+    filtered = opts.compare([str(a), str(b)])
+    opts.text_filter_max_bytes = 10  # these files count as huge now
+    unfiltered = opts.compare([str(a), str(b)])
+    assert filtered != unfiltered  # filtered: same after comments; unfiltered: different

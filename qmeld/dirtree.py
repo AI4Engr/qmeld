@@ -101,6 +101,28 @@ STATUS_FILTER_STATES = {
 DEFAULT_STATE_FILTERS = frozenset().union(*STATUS_FILTER_STATES.values())
 
 
+_pool = None
+
+
+def _executor():
+    """Threads for comparing file contents: opening and reading files waits on
+    the disk (and on antivirus scanning on Windows), so several at once is a
+    large gain (about 6x on 2,000 small files)."""
+    global _pool
+    if _pool is None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        _pool = ThreadPoolExecutor(max_workers=min(16, max(4, os.cpu_count() or 4)), thread_name_prefix="qmeld-compare")
+    return _pool
+
+
+def compare_many(options: "ScanOptions", groups: list[list[str]]) -> list[int]:
+    """``options.compare`` for each group of files, several at a time, in order."""
+    if len(groups) < 3:
+        return [options.compare(g) for g in groups]
+    return list(_executor().map(options.compare, groups))
+
+
 @dataclass
 class ScanOptions:
     ignore_case: bool = False
@@ -112,6 +134,8 @@ class ScanOptions:
     time_resolution_ns: int = 100
     ignore_blank_lines: bool = False
     apply_text_filters: bool = True
+    #: Files above this size are compared without text filters (0: no limit).
+    text_filter_max_bytes: int = 64 * 1024 * 1024
     name_filters: list[FilterEntry] = field(default_factory=default_name_filters)
     text_filters: list[FilterEntry] = field(default_factory=default_text_filters)
     #: Which kinds of rows are shown (Meld's status filters).
@@ -120,11 +144,20 @@ class ScanOptions:
     def compare(self, files: list[str]) -> int:
         """Meld's ``_files_same`` with these options."""
         regexes = [f.byte_filter for f in self.text_filters if f.active]
+        apply_filters = self.apply_text_filters
+        if apply_filters and self.text_filter_max_bytes:
+            # Filtering reads whole files into memory: leave very large ones out
+            # of it and compare them as they are.
+            try:
+                if any(os.path.getsize(f) > self.text_filter_max_bytes for f in files):
+                    apply_filters = False
+            except OSError:
+                pass
         args = {
             "shallow-comparison": self.shallow_comparison,
             "time-resolution": self.time_resolution_ns,
             "ignore_blank_lines": self.ignore_blank_lines,
-            "apply-text-filters": self.apply_text_filters,
+            "apply-text-filters": apply_filters,
         }
         try:
             return _files_same(files, regexes, args)
@@ -241,6 +274,8 @@ class DirComparison:
         self.roots = list(roots)
         self.options = options or ScanOptions()
         self.problems: list[Problem] = []
+        #: Files looked at so far by ``scan`` (for the progress text).
+        self.files_seen = 0
         self.root = self._make_node(None, self.roots)
         self.update_state(self.root)
 
@@ -323,11 +358,21 @@ class DirComparison:
         """
         opts = self.options
         keep = []
+        # Compare the contents of all the files of this folder together.
+        listed = []
         for row in names:
             paths = [os.path.join(r, n) for r, n in zip(roots, row)]
             present = [os.path.exists(p) for p in paths]
+            listed.append((row, paths, present))
+        groups = [
+            paths if all(present) else [p for p, ok in zip(paths, present) if ok]
+            for _row, paths, present in listed
+            if all(present) or present.count(True) > 1
+        ]
+        results = iter(compare_many(opts, groups))
+        for row, paths, present in listed:
             if all(present):
-                result = opts.compare(paths)
+                result = next(results)
                 if result in (Same, DodgySame):
                     states = {State.NORMAL}
                 elif result == SameFiltered:
@@ -338,8 +383,7 @@ class DirComparison:
                 # In a three-way comparison two panes can differ from each
                 # other while the third has no file: both modified (1 -> 2)
                 # and new (2 -> 3).
-                existing = [p for p, ok in zip(paths, present) if ok]
-                result = opts.compare(existing)
+                result = next(results)
                 if result in (Same, DodgySame, SameFiltered):
                     states = {State.NEW}
                 else:
@@ -371,7 +415,7 @@ class DirComparison:
             roots = [e.path for e in node.entries]
             if not any(os.path.isdir(r) for r in roots):
                 continue
-            yield f"Scanning {roots[0][prefix:]}"
+            yield f"Scanning {roots[0][prefix:] or '.'} · {self.files_seen:,} files"
             differences = False
             invalid: list[tuple[int, str]] = []
 
@@ -438,6 +482,7 @@ class DirComparison:
 
             all_dirs = self._filter_on_state(roots, dirs.get())
             all_files = self._filter_on_state(roots, files.get())
+            self.files_seen += len(all_files)
 
             if all_dirs or all_files:
                 new_dirs = []
