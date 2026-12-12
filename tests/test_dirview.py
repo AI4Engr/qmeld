@@ -596,3 +596,84 @@ def test_turning_every_status_off_is_remembered(qtbot, tmp_path):
     v2 = DirView(v.roots)
     qtbot.addWidget(v2)
     assert not any(v2.action(f"show-{k}").isChecked() for k in ("same", "modified", "new"))
+
+
+# -- regressions from code review --------------------------------------------------
+
+
+def test_saving_after_the_folder_tab_was_closed_is_harmless(qtbot, tmp_path):
+    win, v, roots = window_with_dir(qtbot, tmp_path)
+    v.select_node(v.comparison.find("mod.txt"))
+    v.activate_selection()
+    fv = win.view
+    win.close_tab(0)
+    qtbot.wait(50)
+    fv.editors[0].insertPlainText("x")
+    assert fv.save(0)  # used to raise: the folder view was already deleted
+
+
+def test_refreshing_during_a_scan_keeps_the_open_folders(qtbot, tmp_path):
+    trees = ({"ok/same.txt": "s", "bad/f.txt": "1"}, {"ok/same.txt": "s", "bad/f.txt": "2"})
+    v = shown(qtbot, make(tmp_path, *trees))
+    v.expand_all()
+    v.refresh()
+    v.refresh()  # second refresh while the first scan has not finished
+    v.scan_now()
+    assert v.is_expanded(v.comparison.find("ok"))
+
+
+def test_explicit_options_survive_reloading_filters(qtbot, tmp_path):
+    opts = ScanOptions()
+    opts.name_filters = opts.name_filters[:1]
+    v = shown(qtbot, make(tmp_path, *TREES), options=opts)
+    v.reload_filters()
+    assert len(v.options.name_filters) == 1
+
+
+def test_empty_status_selection_is_remembered_exactly(qtbot, tmp_path):
+    from qmeld import prefs
+
+    opts = ScanOptions(state_filters=frozenset())
+    prefs.save_scan_options(opts)
+    assert prefs.load_scan_options().state_filters == frozenset()
+
+
+def test_copying_several_rows_keeps_them_selected(qtbot, tmp_path):
+    trees = ({"a": "1", "b": "1", "c": "1"}, {"a": "2", "b": "2", "c": "2"})
+    v = shown(qtbot, make(tmp_path, *trees))
+    focus(v, 0)
+    sel = v.views[0].selectionModel()
+    for name in ("a", "b", "c"):
+        sel.select(v.index_for(v.comparison.find(name)), sel.SelectionFlag.Select | sel.SelectionFlag.Rows)
+    v.copy_selected(1)
+    assert sorted(n.relative_path() for n in v.selected_nodes()) == ["a", "b", "c"]
+    assert all((tmp_path / "d1" / n).read_text() == "1" for n in "abc")
+
+
+def test_updating_a_row_keeps_its_folder_open(qtbot, tmp_path):
+    trees = ({"d/f": "1", "d/g": "1"}, {"d/f": "2", "d/g": "1"})
+    v = shown(qtbot, make(tmp_path, *trees))
+    d = v.comparison.find("d")
+    assert v.is_expanded(d)
+    v.update_node(v.comparison.find("d/f"))
+    assert v.is_expanded(d)
+
+
+def test_unreadable_entries_report_a_readable_message(qtbot, tmp_path, monkeypatch):
+    import errno
+
+    from qmeld import dirtree
+
+    roots = make(tmp_path, {"f": "1"}, {"f": "1"})
+    real = os.lstat
+
+    def lstat(p, *a, **k):
+        if p.endswith("f") and "d0" in p:
+            raise OSError(errno.EACCES, "Permission denied")
+        return real(p, *a, **k)
+
+    monkeypatch.setattr(dirtree.os, "lstat", lstat)
+    cmp = dirtree.DirComparison(roots, ScanOptions(state_filters=frozenset(State)))
+    list(cmp.scan())
+    errors = [n.message for n in cmp.rows() if n.kind == Node.ERROR]
+    assert errors == ["f: Permission denied"]

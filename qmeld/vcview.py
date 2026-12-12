@@ -42,8 +42,8 @@ def load_filters() -> frozenset[str]:
     kept = settings().value("vc/filters", None)
     if kept is None:
         return DEFAULT_FILTERS
-    if isinstance(kept, str):
-        kept = [kept] if kept else []
+    if isinstance(kept, str):  # comma separated; an empty string is "none"
+        kept = kept.split(",")
     return frozenset(k for k in kept if k in STATE_FILTERS)
 
 
@@ -102,6 +102,8 @@ class VcView(QWidget):
         self._steps = None
         self._expanded_before: set[str] | None = None
         self._selected_before: list[str] = []
+        #: id(node) -> its first-column item, for finding a row quickly
+        self._item_of: dict[int, QStandardItem] = {}
 
         self.model = QStandardItemModel(self)
         self.model.setHorizontalHeaderLabels(list(COLUMNS))
@@ -221,7 +223,7 @@ class VcView(QWidget):
             return
         self.filters = frozenset(new)
         if self._persist:
-            settings().setValue("vc/filters", sorted(self.filters))
+            settings().setValue("vc/filters", ",".join(sorted(self.filters)))
         self.refresh()
 
     # -- scanning -----------------------------------------------------------
@@ -266,6 +268,7 @@ class VcView(QWidget):
     def _finish_scan(self) -> None:
         self.scanning = False
         self._steps = None
+        self._item_of.clear()
         self.model.removeRows(0, self.model.rowCount())
         self._append(self.model.invisibleRootItem(), self.comparison.root)
         first = self._expanded_before is None
@@ -294,6 +297,7 @@ class VcView(QWidget):
     def _append(self, parent_item: QStandardItem, node: Node) -> None:
         cells = self._cells(node)
         cells[0].setData(node, NODE_ROLE)
+        self._item_of[id(node)] = cells[0]
         parent_item.appendRow(cells)
         for child in node.children:
             self._append(cells[0], child)
@@ -340,22 +344,10 @@ class VcView(QWidget):
         return index.siblingAtColumn(0).data(NODE_ROLE) if index.isValid() else None
 
     def index_for(self, node: Node) -> QModelIndex | None:
-        chain = []
-        n = node
-        while n is not None:
-            chain.append(n)
-            n = n.parent
-        index = QModelIndex()
-        for step in reversed(chain):
-            parent, index = index, None
-            for r in range(self.model.rowCount(parent)):
-                cand = self.model.index(r, 0, parent)
-                if self.node_at(cand) is step:
-                    index = cand
-                    break
-            if index is None:
-                return None
-        return index
+        item = self._item_of.get(id(node))
+        if item is None or item.data(NODE_ROLE) is not node:
+            return None
+        return item.index()
 
     def is_expanded(self, node: Node) -> bool:
         index = self.index_for(node)
@@ -540,6 +532,13 @@ class VcView(QWidget):
 
     def delete_locally(self) -> None:
         paths = self.selected_paths()
+        # A selected folder takes its selected contents with it.
+        norm = [os.path.normcase(os.path.abspath(p)) for p in paths]
+        paths = [
+            p
+            for p, n in zip(paths, norm)
+            if not any(n != o and n.startswith(o + os.sep) for o in norm)
+        ]
         if not paths:
             return
         for path in paths:

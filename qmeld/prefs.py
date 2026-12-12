@@ -41,8 +41,8 @@ def load_scan_options(s: QSettings | None = None) -> ScanOptions:
         setattr(opts, name, opts_value)
     kinds = s.value("folders/status", None)
     if kinds is not None:
-        if isinstance(kinds, str):
-            kinds = [kinds] if kinds else []
+        if isinstance(kinds, str):  # comma separated; an empty string is "none"
+            kinds = kinds.split(",")
         opts.state_filters = frozenset().union(
             frozenset(), *(STATUS_FILTER_STATES[k] for k in kinds if k in STATUS_FILTER_STATES)
         )
@@ -58,7 +58,7 @@ def save_scan_options(opts: ScanOptions, s: QSettings | None = None) -> None:
         s.setValue(f"folders/{name}", getattr(opts, name))
     s.setValue(
         "folders/status",
-        [k for k, states in STATUS_FILTER_STATES.items() if states & set(opts.state_filters)],
+        ",".join(k for k, states in STATUS_FILTER_STATES.items() if states & set(opts.state_filters)),
     )
     save_filters("name", opts.name_filters, s)
     save_filters("text", opts.text_filters, s)

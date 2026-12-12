@@ -384,7 +384,7 @@ class DirComparison:
                 try:
                     names = os.listdir(root)
                 except OSError as err:
-                    self._add_error(node, err.strerror, pane)
+                    self._add_error(node, err.strerror or str(err), pane)
                     differences = True
                     continue
                 for f in opts.name_filters:
@@ -402,7 +402,7 @@ class DirComparison:
                     try:
                         st = os.lstat(full)
                     except OSError as err:
-                        self._add_error(node, name + err.strerror, pane)
+                        self._add_error(node, f"{name}: {err.strerror or err}", pane)
                         continue
                     if stat.S_ISLNK(st.st_mode):
                         if opts.ignore_symlinks:
@@ -421,7 +421,7 @@ class DirComparison:
                             if err.errno == errno.ENOENT:
                                 msg = name + ": Dangling symlink"
                             else:
-                                msg = name + err.strerror
+                                msg = f"{name}: {err.strerror or err}"
                             self._add_error(node, msg, pane)
                             differences = True
                     elif stat.S_ISREG(st.st_mode):

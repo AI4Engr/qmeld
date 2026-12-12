@@ -164,3 +164,38 @@ def test_window_toggle_is_remembered(qtbot):
     win2 = CompareWindow(FileDiffView(["a", "b"], paths=["a.py", "b.py"]))
     qtbot.addWidget(win2)
     assert not win2.view.syntax_enabled()
+
+
+def test_growing_past_the_limit_clears_the_styles(qtbot, monkeypatch):
+    ed = DiffEditor()
+    qtbot.addWidget(ed)
+    ed.setPlainText("def f(): pass")
+    hl = syntax.SyntaxHighlighter(ed.document(), syntax.lexer_for("a.py"))
+    hl.relex()
+    assert formats(ed, 0)
+    monkeypatch.setattr(syntax, "MAX_CHARS", 20)
+    ed.appendPlainText("x" * 50)
+    hl.relex()
+    assert formats(ed, 0) == []
+
+
+def test_very_long_lines_are_skipped_once_not_every_time(qtbot, monkeypatch):
+    ed = DiffEditor()
+    qtbot.addWidget(ed)
+    ed.setPlainText("x = 1\n" + "y = 2; " * 1000)
+    hl = syntax.SyntaxHighlighter(ed.document(), syntax.lexer_for("a.py"))
+    hl.relex()
+    calls = []
+    original = hl.rehighlightBlock
+    monkeypatch.setattr(hl, "rehighlightBlock", lambda b: calls.append(b.blockNumber()) or original(b))
+    hl.relex()
+    assert calls == []
+
+
+def test_a_deleted_highlighter_does_not_fire_late(qtbot):
+    ed = DiffEditor()
+    qtbot.addWidget(ed)
+    hl = syntax.SyntaxHighlighter(ed.document(), syntax.lexer_for("a.py"))
+    hl.setDocument(None)
+    hl.deleteLater()
+    qtbot.wait(50)  # the first-pass timer belongs to the highlighter and dies with it

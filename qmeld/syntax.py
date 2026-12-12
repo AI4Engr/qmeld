@@ -94,13 +94,12 @@ class SyntaxHighlighter(QSyntaxHighlighter):
         self._too_big = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.setInterval(250)
         self._timer.timeout.connect(self.relex)
-        document.contentsChanged.connect(self._timer.start)
+        document.contentsChanged.connect(lambda: self._timer.start(250))
         #: Nothing is styled until the first full pass, which runs as soon as
         #: the event loop is free so the window can appear first.
         self._ready = False
-        QTimer.singleShot(0, self.relex)
+        self._timer.start(0)
 
     def _format(self, token) -> QTextCharFormat | None:
         if token not in self._formats:
@@ -120,8 +119,11 @@ class SyntaxHighlighter(QSyntaxHighlighter):
     def _lex(self) -> list[QTextBlock]:
         doc = self.document()
         self._cache = {}
+        was_too_big = self._too_big
         self._too_big = doc is None or doc.characterCount() > MAX_CHARS
         if self._too_big:
+            if not was_too_big and self._ready:
+                self.rehighlight()  # clears the styles now out of date
             return []
         blocks, lines = [], []
         block = doc.begin()
@@ -148,7 +150,11 @@ class SyntaxHighlighter(QSyntaxHighlighter):
                 self.rehighlightBlock(block)
 
     def highlightBlock(self, text: str) -> None:
-        if not self._ready or self._too_big or len(text) > 5000:  # minified lines: not worth it
+        if not self._ready or self._too_big:
+            return
+        if len(text) > 5000:  # minified lines: not worth it
+            # Leave it unstyled, but record it as done so a later pass skips it.
+            self.setCurrentBlockUserData(_Applied(self._cache.get(self.currentBlock().blockNumber())))
             return
         entry = self._cache.get(self.currentBlock().blockNumber())
         if entry is not None and entry[0] == text:

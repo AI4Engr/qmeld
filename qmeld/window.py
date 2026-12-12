@@ -106,7 +106,7 @@ class CompareWindow(QMainWindow):
 
     def open_vc_file(self, path: str, origin: VcView):
         """Compare a file with the repository (or resolve its conflict) in a tab."""
-        for view, (o, plan) in self._vc_plans.items():
+        for view, (o, plan) in list(self._vc_plans.items()):
             if o is origin and os.path.normcase(plan.source) == os.path.normcase(path):
                 self.tabs.setCurrentWidget(view)
                 return view
@@ -138,6 +138,12 @@ class CompareWindow(QMainWindow):
     def _forget_view(self, widget: QWidget) -> None:
         """Drop what was kept for a closing tab and delete its temporary files."""
         self._origins.pop(widget, None)
+        # File tabs opened from a closing folder or version control tab no
+        # longer have anything to report back to.
+        self._origins = {v: o for v, o in self._origins.items() if o[0] is not widget}
+        self._vc_plans = {
+            v: ((None if o is widget else o), plan) for v, (o, plan) in self._vc_plans.items()
+        }
         entry = self._vc_plans.pop(widget, None)
         if entry is not None:
             for temp in entry[1].temps:
@@ -147,13 +153,18 @@ class CompareWindow(QMainWindow):
                 except OSError:
                     pass
 
-    def _offer_to_resolve(self, view: FileDiffView) -> None:
-        """After a conflict was merged and saved, offer to mark it resolved."""
+    def _offer_to_resolve(self, view: FileDiffView, now: bool = False) -> None:
+        """After a conflict was merged and saved, offer to mark it resolved.
+
+        ``now`` runs the command to completion (when the window is closing).
+        """
         origin, plan = self._vc_plans.get(view, (None, None))
-        if plan is None or not plan.merge_output or not view.merge_saved():
+        if origin is None or not plan.merge_output or not view.merge_saved():
             return
         if self._ask_resolved(os.path.basename(plan.merge_output)):
-            origin.vc.resolve(origin.runner, [plan.merge_output])
+            origin.vc.resolve(
+                _run_now if now else origin.runner, [plan.merge_output]
+            )
 
     def _ask_resolved(self, name: str) -> bool:
         answer = QMessageBox.question(
@@ -185,7 +196,7 @@ class CompareWindow(QMainWindow):
         if origin is not None:
             origin[0].update_paths(origin[1])
         vc = self._vc_plans.get(view)
-        if vc is not None and not vc[0].scanning:
+        if vc is not None and vc[0] is not None and not vc[0].scanning:
             vc[0].refresh()
 
     def _on_current_changed(self, _index: int) -> None:
@@ -438,11 +449,22 @@ class CompareWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if all(self._confirm_discard(v) for v in self.views()):
             for view in list(self._vc_plans):
-                self._offer_to_resolve(view)
+                self._offer_to_resolve(view, now=True)
                 self._forget_view(view)
             event.accept()
         else:
             event.ignore()
+
+
+def _run_now(command: list[str], files: list[str], refresh: bool, working_dir: str) -> None:
+    """A synchronous stand-in for a VcView's command runner."""
+    import subprocess
+
+    args = [*command, *(os.path.relpath(f, working_dir) for f in files)]
+    try:
+        subprocess.run(args, cwd=working_dir, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 class _NoEditor:

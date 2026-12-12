@@ -54,6 +54,17 @@ def format_time(mtime: float) -> str:
         return ""
 
 
+def copy_item(dst: QStandardItem, src: QStandardItem) -> None:
+    """Make ``dst`` look like ``src`` (text, icon, colours, font, tooltip)."""
+    dst.setText(src.text())
+    dst.setIcon(src.icon())
+    dst.setBackground(src.background())
+    dst.setForeground(src.foreground())
+    dst.setFont(src.font())
+    dst.setToolTip(src.toolTip())
+    dst.setTextAlignment(src.textAlignment())
+
+
 class DirView(QWidget):
     #: Emitted with one path per pane when a file row is activated; a file
     #: that does not exist yet is compared as empty.
@@ -83,6 +94,8 @@ class DirView(QWidget):
         self._expanded_before: set[str] | None = None
         self._selected_before: list[str] = []
         self._syncing = False
+        #: id(node) -> its first-column item, for finding a row quickly
+        self._item_of: dict[int, QStandardItem] = {}
 
         self.model = QStandardItemModel(self)
         self.model.setHorizontalHeaderLabels(list(COLUMNS) * self.num_panes)
@@ -214,9 +227,16 @@ class DirView(QWidget):
         self.text_filter_actions = [self._filter_action(f, "text") for f in opts.text_filters]
 
     def reload_filters(self) -> None:
-        """Use the filters saved in the preferences (after they were edited)."""
+        """Use the filters saved in the preferences (after they were edited).
+
+        A view given explicit options keeps them.
+        """
         from qmeld.prefs import load_filters
 
+        if not self._persist:
+            return
+        for act in (*self.name_filter_actions, *self.text_filter_actions):
+            act.deleteLater()
         self.options.name_filters = load_filters("name")
         self.options.text_filters = load_filters("text")
         self._make_filter_actions()
@@ -305,7 +325,7 @@ class DirView(QWidget):
     def refresh(self) -> None:
         """Scan again, keeping which folders are open and what is selected."""
         self._timer.stop()
-        if self.comparison is not None:
+        if self.comparison is not None and not self.scanning:
             self._expanded_before = {
                 n.relative_path()
                 for n in self.comparison.rows()
@@ -350,6 +370,7 @@ class DirView(QWidget):
 
     def _populate(self) -> None:
         cmp = self.comparison
+        self._item_of.clear()
         self.model.removeRows(0, self.model.rowCount())
         self._append(self.model.invisibleRootItem(), cmp.root)
         top = self.model.index(0, 0)
@@ -409,6 +430,7 @@ class DirView(QWidget):
         for pane in range(self.num_panes):
             items.extend(self._cells(node, pane))
         items[0].setData(node, NODE_ROLE)
+        self._item_of[id(node)] = items[0]
         parent_item.appendRow(items)
         for child in node.children:
             self._append(items[0], child)
@@ -476,20 +498,10 @@ class DirView(QWidget):
             return
         parent_item = self.model.itemFromIndex(index.parent()) or self.model.invisibleRootItem()
         row = index.row()
-        was_selected = self.views[0].selectionModel().isRowSelected(row, index.parent())
-        items = []
+        # Change the cells in place so selection and open folders stay as they are.
         for pane in range(self.num_panes):
-            items.extend(self._cells(node, pane))
-        items[0].setData(node, NODE_ROLE)
-        old_first = parent_item.child(row, 0)
-        # Keep any children (a folder row) under the new first cell.
-        moved = [old_first.takeRow(0) for _ in range(old_first.rowCount())]
-        for r in moved:
-            items[0].appendRow(r)
-        parent_item.removeRow(row)
-        parent_item.insertRow(row, items)
-        if was_selected:
-            self.select_node(node)
+            for j, new in enumerate(self._cells(node, pane)):
+                copy_item(parent_item.child(row, 3 * pane + j), new)
 
     def update_paths(self, paths: list[str | None]) -> None:
         """Refresh the row whose files are ``paths`` (as given to open_requested)."""
@@ -509,23 +521,10 @@ class DirView(QWidget):
 
     def index_for(self, node: Node) -> QModelIndex | None:
         """The model index (column 0) of a row, found by walking its path."""
-        chain = []
-        n = node
-        while n is not None:
-            chain.append(n)
-            n = n.parent
-        index = QModelIndex()
-        for step in reversed(chain):
-            parent = index
-            index = None
-            for r in range(self.model.rowCount(parent)):
-                cand = self.model.index(r, 0, parent)
-                if self.node_at(cand) is step:
-                    index = cand
-                    break
-            if index is None:
-                return None
-        return index
+        item = self._item_of.get(id(node))
+        if item is None or item.data(NODE_ROLE) is not node:
+            return None
+        return item.index()
 
     def is_expanded(self, node: Node) -> bool:
         index = self.index_for(node)

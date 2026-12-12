@@ -342,3 +342,62 @@ def test_cli_single_path_outside_a_repository_is_an_error(tmp_path, monkeypatch)
     with pytest.raises(SystemExit) as e:
         cli.parse_args([str(tmp_path)])
     assert e.value.code == 2
+
+
+# -- regressions from code review --------------------------------------------------
+
+
+def test_delete_locally_skips_children_of_a_selected_folder(qtbot, repo, monkeypatch):
+    from PySide6.QtCore import QFile
+
+    write(repo, "sub/deep.txt", "changed\n")
+    v = make_view(qtbot, repo, {"modified", "normal"})
+    trashed = []
+
+    def trash(path):
+        trashed.append(os.path.relpath(path, repo).replace("\\", "/"))
+        return True
+
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(trash))
+    monkeypatch.setattr(VcView, "_confirm", lambda *a: pytest.fail("no prompt expected"))
+    sel = v.tree.selectionModel()
+    for name in ("sub", "sub/deep.txt"):
+        sel.select(v.index_for(rows(v)[name]), sel.SelectionFlag.Select | sel.SelectionFlag.Rows)
+    v.delete_locally()
+    assert trashed == ["sub"]
+
+
+def test_empty_filter_selection_is_remembered(qtbot, repo):
+    v = VcView(find_vcs(repo)[0](repo))
+    qtbot.addWidget(v)
+    for k in ("flatten", "modified"):
+        v.action(f"filter-{k}").setChecked(False)
+    v2 = VcView(find_vcs(repo)[0](repo))
+    qtbot.addWidget(v2)
+    assert v2.filters == frozenset()
+
+
+def test_saving_after_the_vc_tab_was_closed_is_harmless(qtbot, repo):
+    write(repo, "mod.txt", "two\n")
+    win, v = window_for(qtbot, repo)
+    v.select_node(rows(v)["mod.txt"])
+    v.compare_selection()
+    fv = win.view
+    win.close_tab(0)
+    qtbot.wait(50)
+    fv.editors[0].insertPlainText("x")
+    assert fv.save(0)
+
+
+def test_quitting_resolves_a_merged_conflict_before_exiting(qtbot, repo, monkeypatch):
+    make_conflict(repo)
+    win, v = window_for(qtbot, repo)
+    v.select_node(rows(v)["mod.txt"])
+    v.compare_selection()
+    fv = win.view
+    fv.editors[1].setPlainText("resolved\n")
+    fv.save(1)
+    monkeypatch.setattr(CompareWindow, "_ask_resolved", lambda self, name: True)
+    win.close()
+    status = git(repo, "status", "--short").stdout
+    assert "UU" not in status and "mod.txt" in status
