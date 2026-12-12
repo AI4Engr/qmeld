@@ -256,7 +256,7 @@ def test_window_menus_use_the_views_actions(qtbot, isolated_settings):
     v = shown(qtbot, ["a", "b", "c"])
     win = CompareWindow(v)
     qtbot.addWidget(win)
-    menus = {m.title(): m for m in win.menuBar().findChildren(type(win.menuBar().addMenu("x")))}
+    menus = {"&File": win.file_menu, "&Edit": win.edit_menu, "&Changes": win.changes_menu}
     assert v.action("save") in menus["&File"].actions()
     assert v.action("find") in menus["&Edit"].actions()
     assert v.action("merge-all") in menus["&Changes"].actions()  # 3-way only
@@ -266,7 +266,7 @@ def test_two_way_window_has_no_merge_all_entry(qtbot, isolated_settings):
     v = shown(qtbot, ["a", "b"])
     win = CompareWindow(v)
     qtbot.addWidget(win)
-    changes = [m for m in win.menuBar().findChildren(type(win.menuBar().addMenu("x"))) if m.title() == "&Changes"][0]
+    changes = win.changes_menu
     assert v.action("merge-all") not in changes.actions()
 
 

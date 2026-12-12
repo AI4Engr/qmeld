@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import os
+import sys
 from functools import partial
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
+from qmeld.header import HeaderBar, edge_cursor, resize_edges
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.prefsdialog import PreferencesDialog
@@ -25,9 +27,25 @@ def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
     return load_file(path)
 
 
+def use_custom_header() -> bool:
+    """Whether to draw Meld's header bar instead of the system title bar."""
+    if os.environ.get("QMELD_NATIVE_TITLEBAR") or sys.platform == "darwin":
+        return False
+    return settings().value("ui/custom_header", True, type=bool)
+
+
 class CompareWindow(QMainWindow):
-    def __init__(self, widget: QWidget | None = None, parent=None):
+    def __init__(self, widget: QWidget | None = None, parent=None, custom_header: bool | None = None):
         super().__init__(parent)
+        if custom_header is None:
+            custom_header = use_custom_header()
+        #: Meld's header bar (toolbar, title and window buttons in one row, the
+        #: menus behind a button) instead of the system title bar and a menu bar.
+        self.custom_header = custom_header
+        self.header: HeaderBar | None = None
+        self._edge_cursor = False
+        if custom_header:
+            self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.tabs = QTabWidget(self)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
@@ -216,7 +234,6 @@ class CompareWindow(QMainWindow):
     # -- menus --------------------------------------------------------------
 
     def _make_menus(self) -> None:
-        bar = self.menuBar()
         self.close_tab_action = QAction("&Close Tab", self)
         self.close_tab_action.setShortcut(QKeySequence("Ctrl+W"))
         self.close_tab_action.triggered.connect(
@@ -229,10 +246,20 @@ class CompareWindow(QMainWindow):
         self.quit_action.setShortcut(QKeySequence("Ctrl+Q"))
         self.quit_action.triggered.connect(self.close)
 
-        self.file_menu = bar.addMenu("&File")
-        self.edit_menu = bar.addMenu("&Edit")
-        self.changes_menu = bar.addMenu("&Changes")
-        self.view_menu = bar.addMenu("&View")
+        if self.custom_header:
+            # No menu bar to carry the shortcuts, so the window owns them.
+            for act in (self.close_tab_action, self.preferences_action, self.quit_action):
+                self.addAction(act)
+            self.file_menu = QMenu("&File", self)
+            self.edit_menu = QMenu("&Edit", self)
+            self.changes_menu = QMenu("&Changes", self)
+            self.view_menu = QMenu("&View", self)
+        else:
+            bar = self.menuBar()
+            self.file_menu = bar.addMenu("&File")
+            self.edit_menu = bar.addMenu("&Edit")
+            self.changes_menu = bar.addMenu("&Changes")
+            self.view_menu = bar.addMenu("&View")
 
         # The generic edit actions act on whichever pane has the focus.
         self._edit_actions: list[QAction | None] = []
@@ -317,15 +344,57 @@ class CompareWindow(QMainWindow):
     }
 
     def _make_toolbar(self) -> None:
-        self.toolbar = QToolBar("Main", self)
+        self.toolbar = QToolBar("Main", None if self.custom_header else self)
         self.toolbar.setObjectName("main-toolbar")
         self.toolbar.setMovable(False)
         self.toolbar.setFloatable(False)
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolbar)
+        if self.custom_header:
+            self.toolbar.setStyleSheet("QToolBar { border: 0; background: transparent; }")
+            self.header = HeaderBar(
+                self, self.toolbar,
+                [self.file_menu, self.edit_menu, self.changes_menu, self.view_menu],
+            )
+            self.setMenuWidget(self.header)
+            self.windowTitleChanged.connect(self.header.set_title)
+            self.header.set_title(self.windowTitle())
+            if app := QApplication.instance():
+                app.installEventFilter(self)
+        else:
+            self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolbar)
         self.toolbar_action.toggled.connect(self._toggle_toolbar)
         self.toolbar.setVisible(self.toolbar_action.isChecked())
+
+    def eventFilter(self, obj, event) -> bool:
+        """Resize from the border of the frameless window."""
+        kind = event.type()
+        if (
+            self.custom_header
+            and kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress)
+            and isinstance(obj, QWidget)
+            and obj.window() is self
+        ):
+            edges = resize_edges(self, event.globalPosition())
+            if kind == QEvent.Type.MouseButtonPress:
+                if edges is not None and event.button() == Qt.MouseButton.LeftButton:
+                    if handle := self.windowHandle():
+                        handle.startSystemResize(edges)
+                        return True
+            elif edges is not None and not self._edge_cursor:
+                QApplication.setOverrideCursor(edge_cursor(edges))
+                self._edge_cursor = True
+            elif edges is None and self._edge_cursor:
+                QApplication.restoreOverrideCursor()
+                self._edge_cursor = False
+        return super().eventFilter(obj, event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if self.header is not None and event.type() in (
+            QEvent.Type.WindowStateChange, QEvent.Type.PaletteChange,
+        ):
+            self.header.refresh_icons()
 
     def _toggle_toolbar(self, show: bool) -> None:
         settings().setValue("view/toolbar", show)
