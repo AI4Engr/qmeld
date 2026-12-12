@@ -60,6 +60,7 @@ class CompareWindow(QMainWindow):
             app.applicationStateChanged.connect(self._on_application_state)
         self.setCentralWidget(self.tabs)
         self.resize(1200, 800)
+        self._restore_geometry()
         self.setAcceptDrops(True)
         #: file tab -> (folder view it was opened from, its paths there)
         self._origins: dict[FileDiffView, tuple[DirView, list[str]]] = {}
@@ -953,8 +954,21 @@ class CompareWindow(QMainWindow):
             return False
         return True
 
+    def _restore_geometry(self) -> None:
+        """Size, position and maximised state of the last window that was closed."""
+        data = settings().value("window/geometry")
+        if not data or not self.restoreGeometry(data):
+            return
+        # A monitor that is gone leaves the window out of reach: start over.
+        if not any(screen.availableGeometry().intersects(self.frameGeometry())
+                   for screen in QGuiApplication.screens()):
+            self.resize(1200, 800)
+            if screen := QGuiApplication.primaryScreen():
+                self.move(screen.availableGeometry().center() - self.rect().center())
+
     def closeEvent(self, event) -> None:
         if all(self._confirm_discard(v) and self._confirm_unresolved(v) for v in self.views()):
+            settings().setValue("window/geometry", self.saveGeometry())
             for view in list(self._vc_plans):
                 self._offer_to_resolve(view, now=True)
                 self._forget_view(view)

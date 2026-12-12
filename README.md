@@ -71,6 +71,8 @@ change summary in the toolbar.*
   window
 - Toolbar that follows the current tab; per-pane path and status strip
   (encoding, language, cursor position); light, dark or system colour scheme
+- The window's size, position and maximised state are remembered; a position
+  on a monitor that is gone falls back to the main screen
 - Preferences for editor font, tab width, colour scheme, easing and the
   folder comparison filters
 
