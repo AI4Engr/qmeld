@@ -115,10 +115,9 @@ def build_view(args: argparse.Namespace):
 def exit_code(view) -> int:
     from qmeld.filediff import FileDiffView
 
-
-    if isinstance(view, FileDiffView) and view.num_panes == 3 and (not view.merge_saved() or view.merge_abandoned):
-        return 1
-    return 0
+    if not isinstance(view, FileDiffView) or view.num_panes != 3:
+        return 0
+    return 1 if (not view.merge_saved() or view.merge_abandoned) else 0
 
 
 def main(argv=None) -> int:
@@ -128,7 +127,7 @@ def main(argv=None) -> int:
 
     from qmeld.window import CompareWindow
 
-    app = QApplication(sys.argv[:1])
+    app = QApplication.instance() or QApplication(sys.argv[:1])
     from qmeld.prefs import apply_color_scheme
 
     apply_color_scheme()

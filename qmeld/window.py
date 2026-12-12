@@ -818,7 +818,7 @@ class CompareWindow(QMainWindow):
         "Leave unresolved" makes qmeld exit with 1 so Git does not take the
         file as resolved.
         """
-        count = view.unresolved_count()
+        count = view.saved_unresolved  # what is on disk, not what is in the editor now
         if not (view.merge_saved() and count):
             return True
         self.tabs.setCurrentWidget(view)

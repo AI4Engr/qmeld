@@ -207,6 +207,17 @@ class ComparisonModel:
         """
         return self.chunks(pane, self._other(pane))
 
+    def pane_chunks_indexed(self, pane: int):
+        """``(index, chunk)`` for the changes painted in ``pane``; the index is
+        the change's number, as ``go_to_chunk`` and ``differ.conflicts`` use it."""
+        other = self._other(pane)
+        out = []
+        for i in range(self.differ.diff_count()):
+            c = self.differ.get_chunk(i, pane, other)
+            if c is not None:
+                out.append((i, c))
+        return out
+
     def pane_chunk(self, index: int | None, pane: int):
         """Change ``index`` as painted in ``pane`` (None if absent there)."""
         if index is None or not 0 <= index < self.differ.diff_count():

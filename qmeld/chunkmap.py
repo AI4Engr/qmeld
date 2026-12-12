@@ -1,15 +1,36 @@
-"""Overview strip showing where a pane's changes are in the whole file."""
+"""Overview strip (diff map): where a pane's changes are in the whole file.
+
+It is also the pane's vertical scroll bar: dragging scrolls, and clicking on a
+mark goes to that change. The current change is outlined, and conflicts that
+are still open stand out from the ones already settled.
+"""
 from __future__ import annotations
 
+from bisect import bisect_left
+from dataclasses import dataclass
+
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from qmeld import theme
 
-WIDTH = 12
+WIDTH = 14
 # meld:overscroll / map-overlay: translucent box marking the visible part
 OVERLAY = QColor(128, 128, 128, 55)
+OVERLAY_EDGE = QColor(128, 128, 128, 140)
+MIN_MARK = 3.0  # px; a one-line change in a huge file must still be visible
+HIT_SLOP = 3.0  # px around a mark that still count as a click on it
+TAG_NAMES = {"insert": "Added", "delete": "Deleted", "replace": "Changed", "conflict": "Conflict"}
+
+
+@dataclass(frozen=True)
+class Mark:
+    index: int  # the change's number (go_to_chunk, differ.conflicts)
+    chunk: object
+    open: bool  # an unresolved conflict
+    top: float
+    bottom: float
 
 
 class ChunkMap(QWidget):
@@ -17,25 +38,49 @@ class ChunkMap(QWidget):
         super().__init__(parent)
         self.view = view
         self.pane = pane
-        self.chunks: list = []
+        self.chunks: list = []  # (index, chunk), in file order
+        self.open_changes: set[int] = set()
+        self.marks: list[Mark] = []
+        self._tops: list[float] = []
         self._pixmap: QPixmap | None = None
         self._pixmap_key = None
+        self._dragging = False
+        self._hover: Mark | None = None
         self.setFixedWidth(WIDTH)
+        self.setMouseTracking(True)
 
-    def set_chunks(self, chunks: list) -> None:
+    def set_chunks(self, chunks: list, open_changes=()) -> None:
+        """``chunks``: ``(index, chunk)`` pairs, or bare chunks (numbered in order)."""
+        if chunks and not isinstance(chunks[0], tuple):
+            chunks = list(enumerate(chunks))
         self.chunks = chunks
+        self.open_changes = set(open_changes)
         self._pixmap = None
         self.update()
 
     def _editor(self):
         return self.view.editors[self.pane]
 
+    def _lines(self) -> int:
+        return max(1, self._editor().document().blockCount())
+
     def _scale(self) -> float:
-        return self.height() / max(1, self._editor().document().blockCount())
+        return self.height() / self._lines()
+
+    # -- drawing --------------------------------------------------------------
+
+    def _layout_marks(self) -> None:
+        scale = self._scale()
+        self.marks = []
+        for index, chunk in self.chunks:
+            top = chunk.start_a * scale
+            bottom = top + max(MIN_MARK, (chunk.end_a - chunk.start_a) * scale)
+            self.marks.append(Mark(index, chunk, index in self.open_changes, top, bottom))
+        self._tops = [m.top for m in self.marks]
 
     def _render_chunks(self) -> QPixmap:
-        """The chunk marks only change with the chunks or the size, not with
-        scrolling, so they are drawn once and reused."""
+        """The marks only change with the chunks or the size, not with
+        scrolling or the cursor, so they are drawn once and reused."""
         dpr = self.devicePixelRatioF()
         pix = QPixmap(self.size() * dpr)
         pix.setDevicePixelRatio(dpr)
@@ -43,31 +88,92 @@ class ChunkMap(QWidget):
         base = self._editor().palette().base()
         painter.fillRect(self.rect(), base)
         colors = theme.chunk_colors(base.color())
-        scale = self._scale()
-        for chunk in self.chunks:
-            top = chunk.start_a * scale
-            h = max(2.0, (chunk.end_a - chunk.start_a) * scale)
-            painter.fillRect(QRectF(1, top, self.width() - 2, h), colors[chunk.tag].line)
+        three = self.view.num_panes == 3
+        self._layout_marks()
+        for mark in self.marks:
+            tag = mark.chunk.tag
+            if tag == "conflict" and three and not mark.open:
+                # settled by hand: no longer a conflict, drawn as an ordinary change
+                tag = "replace"
+            color = colors[tag].line
+            if mark.open:  # full width, with a dark edge so it stands out
+                painter.fillRect(QRectF(0, mark.top, self.width(), mark.bottom - mark.top), color)
+                painter.fillRect(QRectF(0, mark.top, 2, mark.bottom - mark.top), colors["conflict"].line.darker(160))
+            else:
+                painter.fillRect(
+                    QRectF(2, mark.top, self.width() - 4, mark.bottom - mark.top), color
+                )
         painter.end()
         return pix
 
-    def paintEvent(self, event):
+    def _ensure_marks(self) -> QPixmap:
         ed = self._editor()
         key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount())
         if self._pixmap is None or self._pixmap_key != key:
             self._pixmap, self._pixmap_key = self._render_chunks(), key
-        painter = QPainter(self)
-        painter.drawPixmap(0, 0, self._pixmap)
-        scale = self._scale()
+        return self._pixmap
 
-        first = ed.line_for_y(0)
-        last = ed.line_for_y(ed.viewport().height())
-        if first > 0 or last < ed.document().blockCount() - 1:  # not when everything shows
-            painter.fillRect(
-                QRectF(0, first * scale, self.width(), max(2.0, (last - first + 1) * scale)),
-                OVERLAY,
-            )
+    def _current_mark(self) -> Mark | None:
+        cur = self.view.cursor_chunk
+        if cur is None:
+            return None
+        return next((m for m in self.marks if m.index == cur), None)
+
+    def paintEvent(self, event):
+        ed = self._editor()
+        pix = self._ensure_marks()
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, pix)
+        scale = self._scale()
+        total = self._lines()
+
+        mark = self._current_mark()
+        if mark is not None:
+            base = ed.palette().base().color()
+            pen = QPen(QColor(255, 255, 255) if theme.is_dark(base) else QColor(0, 0, 0))
+            pen.setWidthF(1.0)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(0.5, mark.top - 0.5, self.width() - 1, mark.bottom - mark.top + 1))
+
+        visible = ed.visible_lines()
+        if visible < total:  # not when everything shows
+            top = ed.line_position() * scale
+            box = QRectF(0, top, self.width(), max(MIN_MARK, visible * scale))
+            painter.fillRect(box, OVERLAY)
+            painter.setPen(OVERLAY_EDGE)
+            painter.drawLine(box.topLeft(), box.topRight())
+            painter.drawLine(box.bottomLeft(), box.bottomRight())
         painter.end()
+
+    # -- hit testing ----------------------------------------------------------
+
+    def mark_at(self, y: float) -> Mark | None:
+        """The mark under (or within a few pixels of) ``y``; the nearest wins."""
+        self._ensure_marks()
+        if not self.marks:
+            return None
+        # marks are sorted by top; only those starting within reach can match
+        lo = bisect_left(self._tops, y - HIT_SLOP - 2 * MIN_MARK)
+        best, best_dist = None, None
+        for mark in self.marks[max(0, lo - 8) :]:
+            if mark.top > y + HIT_SLOP:
+                break
+            if mark.top - HIT_SLOP <= y <= mark.bottom + HIT_SLOP:
+                dist = abs((mark.top + mark.bottom) / 2 - y)
+                if best is None or dist < best_dist:
+                    best, best_dist = mark, dist
+        return best
+
+    def describe(self, mark: Mark) -> str:
+        total = self.view.model.differ.diff_count()
+        chunk = mark.chunk
+        first, last = chunk.start_a + 1, max(chunk.end_a, chunk.start_a + 1)
+        where = f"line {first}" if last == first else f"lines {first}–{last}"
+        what = "Unresolved conflict" if mark.open else TAG_NAMES.get(chunk.tag, "Change")
+        return f"{what}: change {mark.index + 1} of {total}, {where}"
+
+    # -- mouse ----------------------------------------------------------------
 
     def _scroll_to(self, y: float) -> None:
         ed = self._editor()
@@ -77,9 +183,34 @@ class ChunkMap(QWidget):
         ed.scroll_to_pixel((frac * total - ed.visible_lines() / 2) * ed.line_height())
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        mark = self.mark_at(event.position().y())
+        if mark is not None:
+            self._dragging = False
+            self.view.go_to_chunk(mark.index, self.pane)
+        else:
+            self._dragging = True
             self._scroll_to(event.position().y())
 
+    def mouseReleaseEvent(self, event):
+        self._dragging = False
+
     def mouseMoveEvent(self, event):
+        y = event.position().y()
         if event.buttons() & Qt.MouseButton.LeftButton:
-            self._scroll_to(event.position().y())
+            if self._dragging:
+                self._scroll_to(y)
+            return
+        mark = self.mark_at(y)
+        if mark is not self._hover:
+            self._hover = mark
+            self.setCursor(Qt.CursorShape.PointingHandCursor if mark else Qt.CursorShape.ArrowCursor)
+            self.setToolTip(self.describe(mark) if mark else "")
+            if mark is not None and QToolTip.isVisible():
+                QToolTip.showText(event.globalPosition().toPoint(), self.describe(mark), self)
+
+    def leaveEvent(self, event):
+        self._hover = None
+        self.unsetCursor()
+        super().leaveEvent(event)

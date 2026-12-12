@@ -21,6 +21,10 @@ change summary in the toolbar.*
   non-conflicting changes
 - Automatic merge that marks conflicting lines with `(??)`
 - Next/previous change and conflict, find, go to line
+- Overview map beside each pane: every change at its place in the whole file,
+  the visible part, the current change outlined, open conflicts in a stronger
+  colour. Click a mark to go to that change, drag between marks to scroll;
+  hover for its line range.
 - Ignore white space (trailing, changes in amount, all), case and blank lines
 - Syntax highlighting (Pygments, chosen by file name), line numbers, visible
   white space
@@ -104,15 +108,22 @@ Differences sets and remembers them):
 Then run `git mergetool`. The window shows `$LOCAL` on the left, the result in
 the middle (starting from `$BASE`) and `$REMOTE` on the right.
 
-The exit status is 0 if the result pane was saved at least once, and 1 if it
-never was; Git, with `trustExitCode`, then treats the merge as failed. Saving
-does not by itself mean the conflicts are settled, so when you close the window
-after saving a result that still has unresolved conflicts (conflicts whose text
-in the result is still the base text, or lines marked `(??)`), qmeld asks:
-*Keep Editing*, *Mark as Merged* (exit status 0) or *Leave Unresolved* (exit
-status 1). The toolbar summary shows the count ("1 unresolved conflict"). qmeld
-does not notice edits made after the last save. Exit status 2 means a file
-could not be read.
+The exit status is 0 if the result pane was saved, to the `-o` file, at least
+once, and 1 if it never was (Save As to another file does not count); Git,
+with `trustExitCode`, then treats the merge as failed. Saving does not by itself
+mean the conflicts are settled, so when you close the window after saving a
+result that still has unresolved conflicts (conflicts whose text in the saved
+result is still the base text, or lines marked `(??)`), qmeld asks: *Keep
+Editing*, *Mark as Merged* (exit status 0) or *Leave Unresolved* (exit status
+1). The question is about the file as last saved, not about edits you discarded.
+The toolbar summary shows the count ("1 unresolved conflict"). Exit status 2
+means a file could not be read. A save that fails (permissions, encoding) shows
+an error and does not count as saved.
+
+Meld joins changes that merely touch, such as an insertion next to a deletion,
+where `git merge-file` reports a conflict; it never does the reverse. For the
+changes Git itself merges cleanly, qmeld's Merge All gives the identical text
+(checked against `git merge-file` in the test suite).
 
 ### As the diff tool
 

@@ -68,6 +68,11 @@ class FileDiffView(QWidget):
         self._syntax = False
         #: Panes written to disk at least once.
         self.saved_panes: set[int] = set()
+        #: File the merge result must reach to count as saved (``-o`` / $MERGED);
+        #: saving it elsewhere with Save As does not satisfy a merge tool.
+        self.merge_target: str | None = self.paths[1] if n == 3 else None
+        #: Unresolved conflicts in the result as last written to disk.
+        self.saved_unresolved = 0
         #: Times an edit could not be applied incrementally (should stay 0).
         self.resync_count = 0
         self._syncing = False
@@ -136,8 +141,8 @@ class FileDiffView(QWidget):
             # Only the merge result is edited; it differs from any file on disk.
             self.set_read_only([0, 2])
             self.editors[1].document().setModified(True)
-        self.update_chunks()
         self._remember_conflicts()
+        self.update_chunks()
         if app := QApplication.instance():
             app.installEventFilter(self)
 
@@ -252,10 +257,11 @@ class FileDiffView(QWidget):
 
     def update_chunks(self) -> None:
         differ = self.model.differ
+        open_conflicts = self.unresolved_changes()
         for i, ed in enumerate(self.editors):
-            chunks = self.model.pane_chunks(i)
-            ed.set_chunks(chunks)
-            self.chunkmaps[i].set_chunks(chunks)
+            indexed = self.model.pane_chunks_indexed(i)
+            ed.set_chunks([chunk for _index, chunk in indexed])
+            self.chunkmaps[i].set_chunks(indexed, open_conflicts)
         for gutter in self.gutters:
             gutter.set_chunks(
                 list(differ.paired_all_single_changes(gutter.source, gutter.target))
@@ -654,6 +660,7 @@ class FileDiffView(QWidget):
         """Make the middle pane save to ``path`` (Meld's ``--output``)."""
         assert self.num_panes >= 2
         self.paths[1] = path
+        self.merge_target = path if self.num_panes == 3 else None
         if info is not None:
             self.infos[1] = info
         if self.num_panes == 3 and self.roles is None:
@@ -688,12 +695,31 @@ class FileDiffView(QWidget):
         if self.num_panes != 3:
             return 0
         marked = sum(1 for line in self.model.lines[1] if line.startswith("(??)"))
-        open_now = sum(
-            1
+        return len(self.open_conflicts()) + marked
+
+    def unresolved_changes(self) -> set[int]:
+        """Numbers of the changes still open: unsettled conflicts, and changes
+        that hold a line an automatic merge marked ``(??)``."""
+        if self.num_panes != 3:
+            return set()
+        out = self.open_conflicts()
+        lines = self.model.lines[1]
+        marked = [n for n, line in enumerate(lines) if line.startswith("(??)")]
+        if marked:
+            for index, chunk in self.model.pane_chunks_indexed(1):
+                if any(chunk.start_a <= n < max(chunk.end_a, chunk.start_a + 1) for n in marked):
+                    out.add(index)
+        return out
+
+    def open_conflicts(self) -> set[int]:
+        """Numbers of the conflicting changes the result has not settled."""
+        if self.num_panes != 3:
+            return set()
+        return {
+            index
             for index in self.model.differ.conflicts
             if self._conflict_text(index) in self._open_conflicts
-        )
-        return open_now + marked
+        }
 
     def merge_saved(self) -> bool:
         """Whether the merge result (middle pane of a 3-way) was ever saved."""
@@ -722,7 +748,10 @@ class FileDiffView(QWidget):
             return False
         renamed = path != self.paths[pane]
         self.paths[pane] = path
-        self.saved_panes.add(pane)
+        if pane != 1 or self.num_panes != 3 or self.merge_target in (None, path):
+            self.saved_panes.add(pane)
+        if pane == 1 and self.num_panes == 3:
+            self.saved_unresolved = self.unresolved_count()
         ed.document().setModified(False)
         self._update_labels()
         self.state_changed.emit()
