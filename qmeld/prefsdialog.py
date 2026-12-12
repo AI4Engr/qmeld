@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from qmeld._vendor.meld.filters import FilterEntry
+from qmeld.editor import default_font
 from qmeld.prefs import (
     EditorPrefs,
     load_editor_prefs,
@@ -120,11 +121,11 @@ class PreferencesDialog(QDialog):
 
         editor = QWidget()
         form = QFormLayout(editor)
-        self.system_font = QCheckBox("Use the system fixed-width font")
+        self.system_font = QCheckBox("Use the default fixed-width font")
         self.system_font.setChecked(not prefs.font_family)
         self.font_box = QFontComboBox()
         self.font_box.setFontFilters(QFontComboBox.FontFilter.MonospacedFonts)
-        fixed = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        fixed = default_font()
         self.font_box.setCurrentFont(QFont(prefs.font_family or fixed.family()))
         self.font_size = QSpinBox()
         self.font_size.setRange(4, 72)

@@ -7,9 +7,9 @@ from PySide6.QtWidgets import QWidget
 
 from qmeld import theme
 
-WIDTH = 14
+WIDTH = 12
 # meld:overscroll / map-overlay: translucent box marking the visible part
-OVERLAY = QColor(100, 100, 100, 100)
+OVERLAY = QColor(128, 128, 128, 55)
 
 
 class ChunkMap(QWidget):
@@ -62,10 +62,11 @@ class ChunkMap(QWidget):
 
         first = ed.line_for_y(0)
         last = ed.line_for_y(ed.viewport().height())
-        painter.fillRect(
-            QRectF(0, first * scale, self.width(), max(2.0, (last - first + 1) * scale)),
-            OVERLAY,
-        )
+        if first > 0 or last < ed.document().blockCount() - 1:  # not when everything shows
+            painter.fillRect(
+                QRectF(0, first * scale, self.width(), max(2.0, (last - first + 1) * scale)),
+                OVERLAY,
+            )
         painter.end()
 
     def _scroll_to(self, y: float) -> None:

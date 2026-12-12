@@ -30,7 +30,7 @@ class LinkMap(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), self.palette().window())
+        painter.fillRect(self.rect(), self.view.editors[self.left].palette().base())
 
         eds, y_off = self._offsets()
         heights = [ed.viewport().height() for ed in eds]

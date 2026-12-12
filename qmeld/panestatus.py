@@ -2,9 +2,9 @@
 name caption above it."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QAction, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QStyle, QToolButton, QWidget
 
 #: Python codec name -> what to call it. Unknown ones are shown upper-cased.
 ENCODING_NAMES = {
@@ -84,3 +84,40 @@ class PaneStatus(QWidget):
         self.encoding.setText(encoding_name(encoding))
         self.encoding.setToolTip(f"Line endings: {EOL_NAMES.get(eol, repr(eol))}")
         self.language.setText(language)
+
+
+class PaneHeader(QWidget):
+    """Above each pane: a save button and the file's path in a box, like the
+    file chooser Meld shows there."""
+
+    save_clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
+        style = self.style()
+        self.save_button = QToolButton(self)
+        self.save_button.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.save_button.setToolTip("Save")
+        self.box = QFrame(self)
+        self.box.setObjectName("path-box")
+        inner = QHBoxLayout(self.box)
+        inner.setContentsMargins(8, 3, 8, 3)
+        self.label = ElidedLabel(self.box)
+        inner.addWidget(self.label)
+        layout.addWidget(self.save_button)
+        layout.addWidget(self.box, 1)
+        self.save_button.clicked.connect(self.save_clicked)
+        self.setStyleSheet(
+            """
+            QToolButton, #path-box {
+                border: 1px solid palette(mid); border-radius: 6px; background: palette(button);
+            }
+            QToolButton { padding: 3px 6px; }
+            QToolButton:hover { background: palette(midlight); }
+            QToolButton:pressed { background: palette(mid); }
+            QToolButton:disabled { background: transparent; }
+            """
+        )

@@ -6,7 +6,7 @@ import sys
 from functools import partial
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
@@ -351,7 +351,18 @@ class CompareWindow(QMainWindow):
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         if self.custom_header:
-            self.toolbar.setStyleSheet("QToolBar { border: 0; background: transparent; }")
+            self.toolbar.setStyleSheet(
+                """
+                QToolBar { border: 0; background: transparent; spacing: 4px; }
+                QToolBar::separator { width: 8px; background: transparent; }
+                QToolButton { border: 1px solid palette(mid); border-radius: 6px;
+                              background: palette(button); padding: 4px 7px; }
+                QToolButton:hover { background: palette(midlight); }
+                QToolButton:pressed { background: palette(mid); }
+                QToolButton:disabled { border-color: transparent; background: transparent; }
+                """
+            )
+            self.setContentsMargins(1, 1, 1, 1)  # room for the outline (paintEvent)
             self.header = HeaderBar(
                 self, self.toolbar,
                 [self.file_menu, self.edit_menu, self.changes_menu, self.view_menu],
@@ -388,6 +399,14 @@ class CompareWindow(QMainWindow):
                 QApplication.restoreOverrideCursor()
                 self._edge_cursor = False
         return super().eventFilter(obj, event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.custom_header and not self.isMaximized():
+            painter = QPainter(self)
+            painter.setPen(self.palette().mid().color())
+            painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+            painter.end()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

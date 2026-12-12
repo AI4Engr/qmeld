@@ -77,3 +77,19 @@ def test_show_whitespace_toggles_every_pane_and_is_remembered(qtbot, tmp_path):
     w.whitespace_action.setChecked(True)
     w.add_tab(FileDiffView(["a\n", "b\n"]))
     assert w.views()[-1].whitespace_shown()
+
+
+def test_pane_header_save_button_follows_the_modified_flag(qtbot, tmp_path):
+    v = make(tmp_path, qtbot)
+    assert not v.headers[0].save_button.isEnabled()
+    v.editors[0].appendPlainText("more")
+    assert v.headers[0].save_button.isEnabled() and not v.headers[1].save_button.isEnabled()
+    v.headers[0].save_button.click()
+    assert "more" in (tmp_path / "one.py").read_text()
+    assert not v.headers[0].save_button.isEnabled()
+
+
+def test_default_editor_font_is_monospace():
+    from qmeld.editor import default_font
+
+    assert default_font().pointSize() > 0

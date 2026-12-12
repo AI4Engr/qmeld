@@ -16,11 +16,40 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QColor, QFontDatabase, QPainter, QTextCursor, QTextDocument, QTextOption
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QTextCursor, QTextDocument, QTextOption
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
 from qmeld import theme
 
+
+#: Nicer than the system's fixed font (Courier New on Windows), best first.
+PREFERRED_MONOSPACE = (
+    "Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono", "DejaVu Sans Mono",
+    "Menlo", "SF Mono", "Liberation Mono",
+)
+
+
+def default_font() -> QFont:
+    """The editor font when the preferences name none."""
+    families = set(QFontDatabase.families())
+    for name in PREFERRED_MONOSPACE:
+        if name in families:
+            font = QFont(name)
+            font.setPointSize(QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).pointSize() + 1)
+            font.setStyleHint(QFont.StyleHint.Monospace)
+            return font
+    return QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+
+
+#: Thin, flat scroll bars that follow the palette (set on the editor only).
+SLIM_SCROLLBARS = """
+QScrollBar:vertical { width: 10px; background: transparent; margin: 0; }
+QScrollBar:horizontal { height: 10px; background: transparent; margin: 0; }
+QScrollBar::handle { background: palette(mid); border-radius: 3px; margin: 1px; min-height: 24px; min-width: 24px; }
+QScrollBar::handle:hover { background: palette(dark); }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+"""
 
 #: How long a wheel notch takes to scroll into place.
 SCROLL_MS = 120
@@ -51,8 +80,12 @@ class DiffEditor(QPlainTextEdit):
         self._sub = 0
         self._pad = 0
         self._ready = False  # changeEvent fires for setFont() below
-        self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.setFont(default_font())
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setFrameShape(QPlainTextEdit.Shape.NoFrame)
+        self.setStyleSheet(SLIM_SCROLLBARS)
+        # The chunk map beside the pane is the vertical scroll bar (as in Meld).
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # We paint the base fill ourselves so chunk colours sit under the text.
         self.setBackgroundVisible(False)
         self._numbers = LineNumberArea(self)
@@ -228,7 +261,7 @@ class DiffEditor(QPlainTextEdit):
 
     def apply_prefs(self, prefs) -> None:
         """Font and tab width from the preferences (``qmeld.prefs.EditorPrefs``)."""
-        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        font = default_font()
         if prefs.font_family:
             font.setFamily(prefs.font_family)
         if prefs.font_size > 0:

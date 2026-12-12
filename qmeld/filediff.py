@@ -7,7 +7,7 @@ from functools import partial
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QTextCursor
-from PySide6.QtWidgets import QApplication, QGridLayout, QInputDialog, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QWidget
 
 from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
@@ -18,7 +18,7 @@ from qmeld import syntax, theme
 from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import ComparisonModel
-from qmeld.panestatus import ElidedLabel, PaneStatus
+from qmeld.panestatus import PaneHeader, PaneStatus
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
 PANE_LEFT, PANE_RIGHT = -1, 1
@@ -54,7 +54,8 @@ class FileDiffView(QWidget):
         self.paths: list[str | None] = list(paths) if paths else [None] * n
         self.infos = list(infos) if infos else [FileInfo() for _ in range(n)]
         self.editors = [DiffEditor(self) for _ in texts]
-        self.labels = [ElidedLabel(self) for _ in texts]
+        self.headers = [PaneHeader(self) for _ in texts]
+        self.labels = [h.label for h in self.headers]
         self.statuses = [PaneStatus(self) for _ in texts]
         self.focus_pane = 0
         #: Pane captions and tab title to show instead of the file names.
@@ -98,8 +99,8 @@ class FileDiffView(QWidget):
             ed.cursorPositionChanged.connect(partial(self._update_position, i))
             ed.focused.connect(partial(self._set_focus_pane, i))
             ed.inline_provider = partial(self.inline_segments, i)
-            self.labels[i].setContentsMargins(4, 2, 4, 2)
-            layout.addWidget(self.labels[i], 0, col)
+            self.headers[i].save_clicked.connect(partial(self._save_pane, i))
+            layout.addWidget(self.headers[i], 0, col)
             layout.addWidget(ed, 1, col)
             layout.addWidget(self.statuses[i], 2, col)
             layout.setColumnStretch(col, 1)
@@ -184,10 +185,15 @@ class FileDiffView(QWidget):
                 text += " *"
             label.setText(text)
             label.setToolTip(name or "")
+            self.headers[i].save_button.setEnabled(self.is_modified(i))
             lexer = syntax.lexer_for(name)
             self.statuses[i].set_file(
                 self.infos[i].encoding, self.infos[i].eol, lexer.name if lexer else "Plain Text"
             )
+
+    def _save_pane(self, pane: int) -> None:
+        if not self.save(pane):
+            self.save_as(pane)
 
     def _update_position(self, pane: int) -> None:
         cur = self.editors[pane].textCursor()
@@ -625,6 +631,12 @@ class FileDiffView(QWidget):
             self.set_syntax_highlighting(True)
         self.saved.emit(pane)
         return True
+
+    def save_as(self, pane: int) -> bool:
+        """Ask for a file name and write the pane there."""
+        start = self.paths[pane] or ""
+        path, _filter = QFileDialog.getSaveFileName(self, "Save as", start)
+        return bool(path) and self.save(pane, path)
 
     def save_all(self) -> bool:
         return all(self.save(i) for i in self.modified_panes())
