@@ -1,0 +1,44 @@
+# qmeld
+
+[Meld](https://meldmerge.org/) ported to Qt (PySide6). The diff and merge
+engine is Meld's own, vendored unchanged (see `qmeld/_vendor/UPSTREAM` for the
+pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
+
+Status: two- and three-way file comparison and merge. Folder comparison,
+version-control view, inline (character-level) highlighting and preferences
+are not done yet.
+
+## Install and run
+
+    pip install -e .
+    qmeld a.txt b.txt                  # two-way
+    qmeld local.txt base.txt remote.txt # three-way, middle pane is the result
+    qmeld local base remote -o merged   # middle pane saves to `merged`
+
+Needs Python 3.10+ and PySide6.
+
+## Keys
+
+Same as Meld: Alt+Left/Right push the change under the cursor, Alt+Shift+
+Left/Right pull it, Alt+Delete deletes it, Alt+[ ] ; ' copy it up/down,
+Alt+Up/Down (or Ctrl+E/D) previous/next change, Ctrl+J/K previous/next
+conflict, Ctrl+S save. On the buttons between the panes, hold Shift to delete
+instead of replace, or Ctrl to copy up/down.
+
+## Use as a git mergetool
+
+The exit status is 0 only if the merge result (middle pane) was saved, so git
+can trust it:
+
+    git config merge.tool qmeld
+    git config mergetool.qmeld.trustExitCode true
+    git config mergetool.qmeld.cmd 'qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'
+
+## Tests
+
+    pip install -e .[test]
+    QT_QPA_PLATFORM=offscreen python -m pytest
+
+## Updating the vendored engine
+
+    python maint/vendor.py /path/to/meld-checkout

@@ -44,6 +44,8 @@ class FileDiffView(QWidget):
         self.editors = [DiffEditor(self) for _ in texts]
         self.labels = [QLabel(self) for _ in texts]
         self.focus_pane = 0
+        #: Panes written to disk at least once.
+        self.saved_panes: set[int] = set()
         #: Times an edit could not be applied incrementally (should stay 0).
         self.resync_count = 0
         self._syncing = False
@@ -434,6 +436,19 @@ class FileDiffView(QWidget):
 
     # -- saving -------------------------------------------------------------
 
+    def set_merge_output(self, path: str, info: FileInfo | None = None) -> None:
+        """Make the middle pane save to ``path`` (Meld's ``--output``)."""
+        assert self.num_panes >= 2
+        self.paths[1] = path
+        if info is not None:
+            self.infos[1] = info
+        self._update_labels()
+        self.state_changed.emit()
+
+    def merge_saved(self) -> bool:
+        """Whether the merge result (middle pane of a 3-way) was ever saved."""
+        return self.num_panes == 3 and 1 in self.saved_panes
+
     def save(self, pane: int, path: str | None = None) -> bool:
         """Write a pane to disk. Returns False if it has no path."""
         path = path or self.paths[pane]
@@ -442,6 +457,7 @@ class FileDiffView(QWidget):
         ed = self.editors[pane]
         save_file(path, ed.text(), self.infos[pane])
         self.paths[pane] = path
+        self.saved_panes.add(pane)
         ed.document().setModified(False)
         self._update_labels()
         self.state_changed.emit()
