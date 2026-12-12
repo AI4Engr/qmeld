@@ -656,6 +656,19 @@ class CompareWindow(QMainWindow):
             ignore_blank_lines=self.ignore_blank_action.isChecked(),
         )
 
+    def use_compare_options(self, options: CompareOptions) -> None:
+        """Show these options now without making them the remembered ones."""
+        actions = (*self.space_actions.values(), self.ignore_case_action, self.ignore_blank_action)
+        for act in actions:
+            act.blockSignals(True)
+        self.space_actions[options.space].setChecked(True)
+        self.ignore_case_action.setChecked(options.ignore_case)
+        self.ignore_blank_action.setChecked(options.ignore_blank_lines)
+        for act in actions:
+            act.blockSignals(False)
+        for v in self.views():
+            v.set_compare_options(options)
+
     def _compare_options_changed(self, _checked: bool = False) -> None:
         options = self.compare_options
         s = settings()

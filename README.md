@@ -22,15 +22,15 @@ Like Meld, the window has a header bar instead of a title bar and menu bar:
 the toolbar, the title and the window buttons share one row, and the menus are
 behind the button at its right end (set `QMELD_NATIVE_TITLEBAR=1` for the
 system title bar and a menu bar). The toolbar (View > Show Toolbar) follows
-the current tab.
-View > Ignore Differences makes file comparisons ignore trailing white space,
-changes in the amount of white space, all white space, case, or blank lines
-(the text in the panes is never altered); the choice is remembered and the
-toolbar summary says what is being ignored.
- Each text pane has
+the current tab. Each text pane has
 its full path above it and a status strip below: a Display menu (line
 numbers, whitespace, syntax highlighting), encoding, language and cursor
 position.
+View > Ignore Differences makes file comparisons ignore trailing white space,
+changes in the amount of white space, all white space, case, or blank lines
+(the text in the panes is never altered); the choice is remembered, the
+toolbar summary says what is being ignored, and `--ignore-space`,
+`--ignore-case` and `--ignore-blank-lines` set it from the command line.
 
 ## Install and run
 

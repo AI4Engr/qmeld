@@ -132,3 +132,15 @@ def test_ignore_menu_is_in_the_view_menu(qtbot):
     qtbot.addWidget(w)
     sub = [m for m in w.view_menu.findChildren(type(w.view_menu)) if "Ignore" in m.title()]
     assert sub and set(w.space_actions.values()) <= set(sub[0].actions())
+
+
+def test_command_line_options_win_but_are_not_remembered(qtbot):
+    from qmeld.cli import parse_args
+
+    args = parse_args(["--ignore-space", "all", "-i", "a.txt", "b.txt"])
+    assert args.ignore_space == "all" and args.ignore_case and not args.ignore_blank_lines
+    w = CompareWindow(FileDiffView([A, B]))
+    qtbot.addWidget(w)
+    w.use_compare_options(CompareOptions("all", True, False))
+    assert w.views()[0].compare_options() == CompareOptions("all", True, False)
+    assert settings().value("compare/space", "none", type=str) == "none"

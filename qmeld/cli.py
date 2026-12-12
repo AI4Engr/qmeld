@@ -34,6 +34,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="merge the three files automatically, marking conflicts with (??)",
     )
     p.add_argument(
+        "--ignore-space",
+        choices=("trailing", "change", "all"),
+        help="ignore white space at line ends, changes in its amount, or all of it",
+    )
+    p.add_argument("-i", "--ignore-case", action="store_true", help="ignore case")
+    p.add_argument("--ignore-blank-lines", action="store_true", help="ignore blank lines")
+    p.add_argument(
         "-o", "--output", help="file the middle pane saves to (3-way merge only)"
     )
     args = p.parse_args(argv)
@@ -131,6 +138,12 @@ def main(argv=None) -> int:
         print(f"qmeld: cannot read {e.filename or 'file'}: {e.strerror}", file=sys.stderr)
         return 2
     win = CompareWindow(view)
+    if args.ignore_space or args.ignore_case or args.ignore_blank_lines:
+        from qmeld.model import CompareOptions
+
+        win.use_compare_options(
+            CompareOptions(args.ignore_space or "none", args.ignore_case, args.ignore_blank_lines)
+        )
     win.show()
     app.exec()
     return exit_code(view)
