@@ -5,3 +5,7 @@ __pycache__/
 build/
 dist/
 .venv/
+CLAUDE.md
+claude.md
+TODO.md
+todo.md

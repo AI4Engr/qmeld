@@ -35,6 +35,15 @@ INLINE_LIGHT = QColor("#8ac2ff")
 INLINE_DARK = QColor("#24527e")
 
 
+# meld:current-chunk-highlight in the light and dark schemes
+CURRENT_CHUNK_LIGHT = QColor(255, 255, 255, 128)
+CURRENT_CHUNK_DARK = QColor(255, 255, 255, 15)
+
+
+def current_chunk_highlight(base: QColor) -> QColor:
+    return CURRENT_CHUNK_DARK if is_dark(base) else CURRENT_CHUNK_LIGHT
+
+
 def is_dark(base: QColor) -> bool:
     return base.lightness() < 128
 

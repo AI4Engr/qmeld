@@ -17,16 +17,24 @@ def parse_args(argv=None) -> argparse.Namespace:
 def main(argv=None) -> int:
     args = parse_args(argv)
 
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QApplication
 
-    from qmeld.filediff import FileDiffView, read_text
+    from qmeld.fileio import load_file
+    from qmeld.filediff import FileDiffView
+    from qmeld.window import CompareWindow
 
     app = QApplication(sys.argv[:1])
-    view = FileDiffView([read_text(f) for f in args.files])
-    win = QMainWindow()
-    win.setWindowTitle("qmeld — " + " ↔ ".join(args.files))
-    win.setCentralWidget(view)
-    win.resize(1200, 800)
+    try:
+        loaded = [load_file(f) for f in args.files]
+    except OSError as e:
+        print(f"qmeld: cannot read {e.filename or 'file'}: {e.strerror}", file=sys.stderr)
+        return 2
+    view = FileDiffView(
+        [text for text, _info in loaded],
+        paths=list(args.files),
+        infos=[info for _text, info in loaded],
+    )
+    win = CompareWindow(view)
     win.show()
     return app.exec()
 

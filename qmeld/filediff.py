@@ -1,50 +1,227 @@
-"""2/3-pane file comparison view."""
+"""2/3-pane file comparison view: editing, chunk actions, navigation, saving."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+import os
+from functools import partial
 
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
+from PySide6.QtWidgets import QApplication, QGridLayout, QLabel, QWidget
+
+from qmeld.chunkmap import ChunkMap
 from qmeld.editor import DiffEditor
+from qmeld.fileio import FileInfo, save_file
+from qmeld.gutter import ActionGutter, ActionMode
+from qmeld.linkmap import LinkMap
 from qmeld.model import ComparisonModel
 from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
 
+PANE_LEFT, PANE_RIGHT = -1, 1
 
-def read_text(path: str) -> str:
-    with open(path, "rb") as f:
-        data = f.read()
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return data.decode("latin-1")
+
+def block_lines(editor: DiffEditor) -> list[str]:
+    doc = editor.document()
+    return [doc.findBlockByNumber(i).text() for i in range(doc.blockCount())]
 
 
 class FileDiffView(QWidget):
-    def __init__(self, texts: list[str], parent=None):
+    #: Emitted when any pane's modified flag or path changes.
+    state_changed = Signal()
+
+    def __init__(
+        self,
+        texts: list[str],
+        paths: list[str | None] | None = None,
+        infos: list[FileInfo] | None = None,
+        auto_merge: bool = False,
+        parent=None,
+    ):
         super().__init__(parent)
-        self.model = ComparisonModel(texts, auto_merge=len(texts) == 3)
+        n = len(texts)
+        self.model = ComparisonModel(texts, auto_merge=auto_merge)
+        self.paths: list[str | None] = list(paths) if paths else [None] * n
+        self.infos = list(infos) if infos else [FileInfo() for _ in range(n)]
         self.editors = [DiffEditor(self) for _ in texts]
+        self.labels = [QLabel(self) for _ in texts]
+        self.focus_pane = 0
+        #: Times an edit could not be applied incrementally (should stay 0).
+        self.resync_count = 0
         self._syncing = False
 
-        layout = QHBoxLayout(self)
+        self._chunk_timer = QTimer(self)
+        self._chunk_timer.setSingleShot(True)
+        self._chunk_timer.setInterval(0)
+        self._chunk_timer.timeout.connect(self.update_chunks)
+
+        #: Index of the change under the cursor (in the focused pane).
+        self.cursor_chunk: int | None = None
+        self.action_mode = ActionMode.Replace
+        self.chunkmaps = [ChunkMap(self, i) for i in range(n)]
+        self.gutters: list[ActionGutter] = []
+        self.linkmaps: list[LinkMap] = []
+
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.setRowStretch(1, 1)
+        col = 0
         for i, (ed, text) in enumerate(zip(self.editors, texts)):
-            ed.setReadOnly(True)  # editing arrives with the re-diff milestone
             ed.setPlainText(text)
-            ed.verticalScrollBar().valueChanged.connect(
-                lambda _v, pane=i: self._sync_vscroll(pane)
-            )
-            layout.addWidget(ed)
+            if ed.document().blockCount() != len(self.model.lines[i]):
+                self._resync_pane(i)
+            ed.document().setModified(False)
+            ed.document().contentsChange.connect(partial(self._on_contents_change, i))
+            ed.document().modificationChanged.connect(self._on_state_changed)
+            ed.verticalScrollBar().valueChanged.connect(partial(self._sync_vscroll, i))
+            ed.verticalScrollBar().valueChanged.connect(self.queue_draw)
+            ed.cursorPositionChanged.connect(self._update_cursor_chunk)
+            ed.focused.connect(partial(self._set_focus_pane, i))
+            self.labels[i].setContentsMargins(4, 2, 4, 2)
+            layout.addWidget(self.labels[i], 0, col)
+            layout.addWidget(ed, 1, col)
+            layout.setColumnStretch(col, 1)
+            layout.addWidget(self.chunkmaps[i], 1, col + 1)
+            col += 2
+            if i < n - 1:
+                # Meld's order: source->target gutter, link map, then back.
+                forward = ActionGutter(self, i, i + 1)
+                link = LinkMap(self, i, i + 1)
+                backward = ActionGutter(self, i + 1, i)
+                for w in (forward, link, backward):
+                    layout.addWidget(w, 1, col)
+                    col += 1
+                self.gutters += [forward, backward]
+                self.linkmaps.append(link)
+        self._update_labels()
+        self._make_shortcuts()
         self.update_chunks()
+        if app := QApplication.instance():
+            app.installEventFilter(self)
+
+    # -- basic state --------------------------------------------------------
 
     @property
     def num_panes(self) -> int:
         return len(self.editors)
 
-    def update_chunks(self) -> None:
-        for i, ed in enumerate(self.editors):
-            ed.set_chunks(self.model.pane_chunks(i))
+    def _set_focus_pane(self, pane: int) -> None:
+        self.focus_pane = pane
 
-    def _sync_vscroll(self, master: int) -> None:
+    def is_modified(self, pane: int | None = None) -> bool:
+        if pane is not None:
+            return self.editors[pane].document().isModified()
+        return any(ed.document().isModified() for ed in self.editors)
+
+    def modified_panes(self) -> list[int]:
+        return [i for i in range(self.num_panes) if self.is_modified(i)]
+
+    def _on_state_changed(self) -> None:
+        self._update_labels()
+        self.state_changed.emit()
+
+    def _update_labels(self) -> None:
+        for i, label in enumerate(self.labels):
+            name = self.paths[i]
+            text = os.path.basename(name) if name else "<unnamed>"
+            if self.is_modified(i):
+                text += " *"
+            label.setText(text)
+            label.setToolTip(name or "")
+
+    def update_chunks(self) -> None:
+        differ = self.model.differ
+        for i, ed in enumerate(self.editors):
+            chunks = self.model.pane_chunks(i)
+            ed.set_chunks(chunks)
+            self.chunkmaps[i].set_chunks(chunks)
+        for gutter in self.gutters:
+            gutter.set_chunks(
+                list(differ.paired_all_single_changes(gutter.source, gutter.target))
+            )
+        self._update_cursor_chunk()
+        self.queue_draw()
+
+    def queue_draw(self, *_ignored) -> None:
+        """Repaint everything that depends on scroll position or chunks."""
+        for w in (*self.gutters, *self.linkmaps, *self.chunkmaps):
+            w.update()
+
+    # -- current chunk and action mode --------------------------------------
+
+    def _update_cursor_chunk(self) -> None:
+        pane = self.focus_pane
+        self.cursor_chunk = self.model.locate(pane, self.cursor_line(pane))[0]
+        for i, ed in enumerate(self.editors):
+            ed.set_current_chunk(self.model.pane_chunk(self.cursor_chunk, i))
+        self.queue_draw()
+
+    def current_chunk_for(self, from_pane: int, to_pane: int):
+        """The cursor's change, as seen from ``from_pane`` towards ``to_pane``."""
+        if self.cursor_chunk is None:
+            return None
+        return self.model.differ.get_chunk(self.cursor_chunk, from_pane, to_pane)
+
+    def _set_keymask(self, modifiers) -> None:
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            mode = ActionMode.Delete
+        elif modifiers & Qt.KeyboardModifier.ControlModifier:
+            mode = ActionMode.Insert
+        else:
+            mode = ActionMode.Replace
+        if mode != self.action_mode:
+            self.action_mode = mode
+            for gutter in self.gutters:
+                gutter.update()
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            key = event.key()
+            if key in (Qt.Key.Key_Shift, Qt.Key.Key_Control):
+                mods = event.modifiers()
+                if kind == QEvent.Type.KeyRelease:
+                    # The released key's own modifier is still set on release.
+                    mods &= ~(
+                        Qt.KeyboardModifier.ShiftModifier
+                        if key == Qt.Key.Key_Shift
+                        else Qt.KeyboardModifier.ControlModifier
+                    )
+                self._set_keymask(mods)
+        elif kind == QEvent.Type.WindowDeactivate:
+            self._set_keymask(Qt.KeyboardModifier.NoModifier)
+        return False
+
+    # -- keeping the model in step with the editors -------------------------
+
+    def _resync_pane(self, pane: int) -> None:
+        """Rebuild a pane's lines from its blocks and re-diff everything."""
+        self.resync_count += 1
+        self.model.lines[pane] = block_lines(self.editors[pane])
+        self.model.refresh()
+
+    def _on_contents_change(self, pane: int, pos: int, removed: int, added: int):
+        doc = self.editors[pane].document()
+        old = self.model.lines[pane]
+        first = doc.findBlock(pos).blockNumber()
+        end = min(pos + added, doc.characterCount() - 1)
+        last = doc.findBlock(end).blockNumber()
+        touched = last - first + 1
+        old_count = touched - (doc.blockCount() - len(old))
+        if old_count < 1 or first + old_count > len(old):
+            self._resync_pane(pane)
+        else:
+            new_lines = [doc.findBlockByNumber(i).text() for i in range(first, last + 1)]
+            self.model.apply_edit(pane, first, old_count, new_lines)
+        self._chunk_timer.start()
+
+    def flush(self) -> None:
+        """Apply any pending repaint of chunk colours now."""
+        self._chunk_timer.stop()
+        self.update_chunks()
+
+    # -- scrolling ----------------------------------------------------------
+
+    def _sync_vscroll(self, master: int, _value: int = 0) -> None:
         if self._syncing:
             return
         self._syncing = True
@@ -74,3 +251,231 @@ class FileDiffView(QWidget):
             if i == 1:
                 # The middle pane becomes the reference for the remaining one.
                 master, target = 1, other_line
+
+    # -- navigation ---------------------------------------------------------
+
+    def cursor_line(self, pane: int) -> int:
+        return self.editors[pane].textCursor().blockNumber()
+
+    def go_to_chunk(self, index: int | None, pane: int | None = None) -> None:
+        if index is None:
+            return
+        pane = self.focus_pane if pane is None else pane
+        line = self.model.chunk_start(index, pane)
+        if line is None:
+            for other in range(self.num_panes):
+                line = self.model.chunk_start(index, other)
+                if line is not None:
+                    pane = other
+                    break
+        if line is None:
+            return
+        ed = self.editors[pane]
+        block = ed.document().findBlockByNumber(min(line, ed.document().blockCount() - 1))
+        cur = ed.textCursor()
+        cur.setPosition(block.position())
+        ed.setTextCursor(cur)
+        ed.centerCursor()
+        ed.setFocus()
+
+    def next_diff(self) -> None:
+        pane = self.focus_pane
+        _cur, _prev, nxt = self.model.locate(pane, self.cursor_line(pane))
+        self.go_to_chunk(nxt, pane)
+
+    def prev_diff(self) -> None:
+        pane = self.focus_pane
+        _cur, prev, _nxt = self.model.locate(pane, self.cursor_line(pane))
+        self.go_to_chunk(prev, pane)
+
+    def _conflict_target(self, forward: bool) -> int | None:
+        conflicts = self.model.differ.conflicts
+        pane = self.focus_pane
+        cur, prev, nxt = self.model.locate(pane, self.cursor_line(pane))
+        if forward:
+            ref = cur + 1 if cur is not None else nxt
+            return next((c for c in conflicts if ref is not None and c >= ref), None)
+        ref = cur - 1 if cur is not None else prev
+        return next((c for c in reversed(conflicts) if ref is not None and c <= ref), None)
+
+    def next_conflict(self) -> None:
+        self.go_to_chunk(self._conflict_target(True), self.focus_pane)
+
+    def prev_conflict(self) -> None:
+        self.go_to_chunk(self._conflict_target(False), self.focus_pane)
+
+    def next_pane(self, step: int = 1) -> None:
+        self.editors[(self.focus_pane + step) % self.num_panes].setFocus()
+
+    # -- chunk actions (ported from Meld's FileDiff) ------------------------
+
+    def _action_chunk(self, src: int, dst: int):
+        if not (0 <= src < self.num_panes and 0 <= dst < self.num_panes):
+            return None
+        idx = self.model.locate(self.focus_pane, self.cursor_line(self.focus_pane))[0]
+        if idx is None:
+            return None
+        return self.model.differ.get_chunk(idx, src, dst)
+
+    def _action_panes(self, direction: int, reverse: bool = False):
+        src = self.focus_pane
+        dst = src + direction
+        return (dst, src) if reverse else (src, dst)
+
+    def _run_replace(self, src: int, dst: int) -> None:
+        chunk = self._action_chunk(src, dst)
+        if chunk is not None:
+            self.replace_chunk(src, dst, chunk)
+
+    def _run_copy(self, direction: int, copy_up: bool) -> None:
+        src, dst = self._action_panes(direction)
+        chunk = self._action_chunk(src, dst)
+        if chunk is not None:
+            self.copy_chunk(src, dst, chunk, copy_up)
+
+    def push_left(self) -> None:
+        src, dst = (1, 0) if self.num_panes == 2 else self._action_panes(PANE_LEFT)
+        self._run_replace(src, dst)
+
+    def push_right(self) -> None:
+        src, dst = (0, 1) if self.num_panes == 2 else self._action_panes(PANE_RIGHT)
+        self._run_replace(src, dst)
+
+    def pull_left(self) -> None:
+        self._run_replace(*self._action_panes(PANE_LEFT, reverse=True))
+
+    def pull_right(self) -> None:
+        self._run_replace(*self._action_panes(PANE_RIGHT, reverse=True))
+
+    def delete_change(self) -> None:
+        pane = self.focus_pane
+        idx = self.model.locate(pane, self.cursor_line(pane))[0]
+        if idx is None:
+            return
+        chunk = self.model.differ.get_chunk(idx, pane)
+        if chunk is not None:
+            self.delete_chunk(pane, chunk)
+
+    @staticmethod
+    def _insert_at_line(cursor: QTextCursor, ed: DiffEditor, line: int, text: str):
+        """Meld's insert_at_line: past the last line, add a linebreak first."""
+        if line >= ed.document().blockCount():
+            text = "\n" + text
+        cursor.setPosition(ed.line_pos(line))
+        cursor.insertText(text)
+
+    def _place_cursor(self, ed: DiffEditor, line: int) -> None:
+        cur = ed.textCursor()
+        cur.setPosition(ed.line_pos(line))
+        ed.setTextCursor(cur)
+
+    def replace_chunk(self, src: int, dst: int, chunk) -> None:
+        s, d = self.editors[src], self.editors[dst]
+        t0 = s.line_text(chunk.start_a, chunk.end_a)
+        cur = QTextCursor(d.document())
+        cur.beginEditBlock()
+        cur.setPosition(d.line_pos(chunk.start_b))
+        cur.setPosition(d.line_pos(chunk.end_b), QTextCursor.MoveMode.KeepAnchor)
+        cur.removeSelectedText()
+        self._insert_at_line(cur, d, chunk.start_b, t0)
+        cur.endEditBlock()
+        self._place_cursor(d, chunk.start_b)
+
+    def copy_chunk(self, src: int, dst: int, chunk, copy_up: bool) -> None:
+        s, d = self.editors[src], self.editors[dst]
+        t0 = s.line_text(chunk.start_a, chunk.end_a)
+        cur = QTextCursor(d.document())
+        cur.beginEditBlock()
+        if copy_up:
+            if (
+                chunk.end_a >= s.document().blockCount()
+                and chunk.start_b < d.document().blockCount()
+            ):
+                t0 += "\n"
+            self._insert_at_line(cur, d, chunk.start_b, t0)
+        else:
+            self._insert_at_line(cur, d, chunk.end_b, t0)
+        cur.endEditBlock()
+
+    def delete_chunk(self, src: int, chunk) -> None:
+        ed = self.editors[src]
+        start = ed.line_pos(chunk.start_a)
+        if chunk.end_a >= ed.document().blockCount():
+            # At the end of the buffer remove the previous newline instead,
+            # because the last line has none.
+            start = max(start - 1, 0)
+        cur = QTextCursor(ed.document())
+        cur.setPosition(start)
+        cur.setPosition(ed.line_pos(chunk.end_a), QTextCursor.MoveMode.KeepAnchor)
+        cur.removeSelectedText()
+
+    def _replace_text(self, pane: int, text: str) -> None:
+        """Replace a pane's whole text as one undoable edit."""
+        ed = self.editors[pane]
+        self._syncing = True
+        try:
+            cur = QTextCursor(ed.document())
+            cur.beginEditBlock()
+            cur.select(QTextCursor.SelectionType.Document)
+            cur.insertText(text)
+            cur.endEditBlock()
+        finally:
+            self._syncing = False
+        self._sync_vscroll(0)
+
+    def merge_all_changes(self) -> None:
+        if self.num_panes == 3:
+            self._replace_text(1, self.model.merge_all())
+
+    def pull_all_changes(self, direction: int) -> None:
+        src, dst = self._action_panes(direction, reverse=True)
+        if 0 <= src < self.num_panes and 0 <= dst < self.num_panes:
+            self._replace_text(dst, self.model.merge_pair(src, dst))
+
+    # -- saving -------------------------------------------------------------
+
+    def save(self, pane: int, path: str | None = None) -> bool:
+        """Write a pane to disk. Returns False if it has no path."""
+        path = path or self.paths[pane]
+        if not path:
+            return False
+        ed = self.editors[pane]
+        save_file(path, ed.text(), self.infos[pane])
+        self.paths[pane] = path
+        ed.document().setModified(False)
+        self._update_labels()
+        self.state_changed.emit()
+        return True
+
+    def save_all(self) -> bool:
+        return all(self.save(i) for i in self.modified_panes())
+
+    # -- shortcuts (the bindings from Meld's accelerators.py) ---------------
+
+    def _make_shortcuts(self) -> None:
+        bindings = [
+            (("Alt+Left",), self.push_left),
+            (("Alt+Right",), self.push_right),
+            (("Alt+Shift+Right",), self.pull_left),
+            (("Alt+Shift+Left",), self.pull_right),
+            (("Alt+[",), lambda: self._run_copy(PANE_LEFT, True)),
+            (("Alt+]",), lambda: self._run_copy(PANE_RIGHT, True)),
+            (("Alt+;",), lambda: self._run_copy(PANE_LEFT, False)),
+            (("Alt+'",), lambda: self._run_copy(PANE_RIGHT, False)),
+            (("Alt+Delete",), self.delete_change),
+            (("Alt+Down", "Ctrl+D"), self.next_diff),
+            (("Alt+Up", "Ctrl+E"), self.prev_diff),
+            (("Ctrl+K",), self.next_conflict),
+            (("Ctrl+J",), self.prev_conflict),
+            (("Alt+PgDown",), lambda: self.next_pane(1)),
+            (("Alt+PgUp",), lambda: self.next_pane(-1)),
+            (("Ctrl+S",), lambda: self.save(self.focus_pane)),
+            (("Ctrl+Shift+L",), self.save_all),
+        ]
+        self.shortcuts = []
+        for keys, slot in bindings:
+            for key in keys:
+                sc = QShortcut(QKeySequence(key), self)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(slot)
+                self.shortcuts.append(sc)

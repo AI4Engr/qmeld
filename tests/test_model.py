@@ -29,13 +29,13 @@ def test_three_way_merge_non_conflicting():
     left = "1\n2\n3\nlocal\n"
     right = "start\n1\n2\n3\n"
     m = ComparisonModel([left, base, right])
-    assert m.merge_all() == "start\n1\n2\n3\nlocal"
+    assert m.merge_all() == "start\n1\n2\n3\nlocal\n"
 
 
 def test_three_way_conflict_keeps_base():
     base = "1\n2\n3\n"
     m = ComparisonModel(["1\nL\n3\n", base, "1\nR\n3\n"])
-    assert m.merge_all() == "1\n2\n3"
+    assert m.merge_all() == "1\n2\n3\n"
     assert any(
         c is not None and c.tag == "conflict" for c in m.chunks(1, 0) + m.chunks(1, 2)
     )
