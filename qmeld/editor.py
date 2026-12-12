@@ -17,7 +17,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QTextCursor, QTextDocument, QTextOption
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QWidget
 
 from qmeld import theme
 
@@ -95,6 +95,8 @@ class DiffEditor(QPlainTextEdit):
         self._starts: list[int] = []
         self._chunks: list = []
         self._dimmed: frozenset = frozenset()
+        #: Called for extra entries of the right-click menu.
+        self.extra_menu_actions = None
         self._empty_starts: list[int] = []
         self._empty: list = []
         self._current = None
@@ -587,6 +589,23 @@ class DiffEditor(QPlainTextEdit):
             if chunk in self._dimmed:
                 line = theme.dimmed(line, base)
             painter.fillRect(0, y - 1, width, 2, line)
+
+    def build_context_menu(self, pos) -> QMenu:
+        """The usual edit menu, plus the owner's own actions (Take Left, ...)."""
+        if not self.textCursor().hasSelection():
+            self.setTextCursor(self.cursorForPosition(pos))
+        menu = self.createStandardContextMenu()
+        extra = self.extra_menu_actions() if self.extra_menu_actions else []
+        if extra:
+            menu.addSeparator()
+            for act in extra:
+                menu.addAction(act)
+        return menu
+
+    def contextMenuEvent(self, event) -> None:
+        menu = self.build_context_menu(event.pos())
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def line_height(self) -> float:
         return self.blockBoundingRect(self.document().firstBlock()).height() or 1.0

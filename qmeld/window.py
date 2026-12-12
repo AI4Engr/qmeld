@@ -712,6 +712,10 @@ class CompareWindow(QMainWindow):
         for name in ("push-left", "push-right", "pull-left", "pull-right"):
             changes.addAction(v.action(name))
         changes.addSeparator()
+        if v.num_panes == 3:
+            for name in ("take-left", "take-left-right", "take-right-left", "take-right"):
+                changes.addAction(v.action(name))
+            changes.addSeparator()
         for name in (
             "copy-left-up",
             "copy-left-down",

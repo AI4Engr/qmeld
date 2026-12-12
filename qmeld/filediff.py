@@ -136,6 +136,10 @@ class FileDiffView(QWidget):
         self.findbar.closed.connect(lambda: self.editors[self.focus_pane].setFocus())
         self._update_labels()
         self._make_actions()
+        if n == 3:
+            for ed in self.editors:
+                ed.extra_menu_actions = lambda: [self._actions[f"take-{k}"] for k in
+                                                 ("left", "left-right", "right-left", "right")]
         if auto_merge and n == 3:
             self.set_roles(["Local", "Result", "Remote"])
             # Only the merge result is edited; it differs from any file on disk.
@@ -368,6 +372,8 @@ class FileDiffView(QWidget):
         for i, ed in enumerate(self.editors):
             ed.set_current_chunk(self.model.pane_chunk(self.cursor_chunk, i))
         self.queue_draw()
+        if hasattr(self, "_actions"):
+            self._update_take_actions()
         self.progress_changed.emit()
 
     def current_chunk_for(self, from_pane: int, to_pane: int):
@@ -626,6 +632,92 @@ class FileDiffView(QWidget):
         else:
             self._insert_at_line(cur, d, chunk.end_b, t0)
         cur.endEditBlock()
+
+    # -- taking a change into the result, whichever pane has the cursor ---------
+
+    TAKE_KINDS = ("left", "right", "left-right", "right-left")
+
+    def _side_chunks(self):
+        """The left and right versions of the change under the cursor, as chunks
+        against the result (None where that side did not change it)."""
+        differ = self.model.differ
+        i = self.cursor_chunk
+        return differ.get_chunk(i, 0, 1), differ.get_chunk(i, 2, 1)
+
+    def can_take(self, kind: str) -> bool:
+        """Whether ``take`` would do something for the change under the cursor."""
+        if self.num_panes != 3 or self.cursor_chunk is None or self.editors[1].isReadOnly():
+            return False
+        left, right = self._side_chunks()
+        if kind == "left":
+            return left is not None
+        if kind == "right":
+            return right is not None
+        # Both only when the two sides changed the same lines of the result
+        return (
+            left is not None
+            and right is not None
+            and (left.start_b, left.end_b) == (right.start_b, right.end_b)
+        )
+
+    def _replace_result_lines(self, start: int, end: int, lines: list[str]) -> None:
+        """Replace lines [start, end) of the result with ``lines`` (one edit)."""
+        ed = self.editors[1]
+        doc = ed.document()
+        count = doc.blockCount()
+        cur = QTextCursor(doc)
+        cur.beginEditBlock()
+        if start == end:
+            if lines:
+                if start >= count:
+                    cur.setPosition(doc.characterCount() - 1)
+                    cur.insertText("\n" + "\n".join(lines))
+                else:
+                    cur.setPosition(ed.line_pos(start))
+                    cur.insertText("\n".join(lines) + "\n")
+        elif lines:
+            last = doc.findBlockByNumber(end - 1)
+            cur.setPosition(ed.line_pos(start))
+            cur.setPosition(last.position() + last.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+            cur.insertText("\n".join(lines))
+        else:
+            if end < count:
+                first, stop = ed.line_pos(start), ed.line_pos(end)
+            else:  # the last lines have no newline of their own: take the one before
+                first, stop = max(ed.line_pos(start) - 1, 0), doc.characterCount() - 1
+            cur.setPosition(first)
+            cur.setPosition(stop, QTextCursor.MoveMode.KeepAnchor)
+            cur.removeSelectedText()
+        cur.endEditBlock()
+
+    def take(self, kind: str) -> bool:
+        """Put the left side, the right side, or both (in the given order) into the
+        result in place of the change under the cursor; one undo step.
+
+        Unlike the push and pull actions these do not depend on which pane has
+        the cursor. When both sides made the very same change it is kept once.
+        """
+        if kind not in self.TAKE_KINDS or not self.can_take(kind):
+            return False
+        left, right = self._side_chunks()
+        lines = self.model.lines
+        from_left = lines[0][left.start_a : left.end_a] if left else None
+        from_right = lines[2][right.start_a : right.end_a] if right else None
+        if kind == "left":
+            new, ref = from_left, left
+        elif kind == "right":
+            new, ref = from_right, right
+        else:
+            pieces = [from_left, from_right] if kind == "left-right" else [from_right, from_left]
+            new = pieces[0] + ([] if pieces[0] == pieces[1] else pieces[1])
+            ref = left
+        self._replace_result_lines(ref.start_b, ref.end_b, list(new))
+        self._place_cursor(self.editors[1], ref.start_b)
+        return True
+
+    def _update_take_actions(self) -> None:
+        for kind in self.TAKE_KINDS:
+            self._actions[f"take-{kind}"].setEnabled(self.can_take(kind))
 
     def delete_chunk(self, src: int, chunk) -> None:
         ed = self.editors[src]
@@ -944,6 +1036,10 @@ class FileDiffView(QWidget):
             ("copy-left-down", "Copy Below Left", ("Alt+;",), lambda: self._run_copy(PANE_LEFT, False)),
             ("copy-right-down", "Copy Below Right", ("Alt+'",), lambda: self._run_copy(PANE_RIGHT, False)),
             ("delete-change", "&Delete Change", ("Alt+Delete",), self.delete_change),
+            ("take-left", "Take &Left", ("Ctrl+1",), lambda: self.take("left")),
+            ("take-left-right", "Take Both, Left &then Right", ("Ctrl+2",), lambda: self.take("left-right")),
+            ("take-right-left", "Take Both, Right then Le&ft", (), lambda: self.take("right-left")),
+            ("take-right", "Take &Right", ("Ctrl+3",), lambda: self.take("right")),
             ("merge-all", "&Merge All Non-conflicting", (), self.merge_all_changes),
             ("pull-all-left", "Pull All from Left", (), lambda: self.pull_all_changes(PANE_LEFT)),
             ("pull-all-right", "Pull All from Right", (), lambda: self.pull_all_changes(PANE_RIGHT)),

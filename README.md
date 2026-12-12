@@ -20,6 +20,9 @@ change summary in the toolbar.*
 - Push, pull, copy above/below and delete for each change; merge all
   non-conflicting changes
 - Automatic merge that marks conflicting lines with `(??)`
+- Take Left, Take Right, and both in either order for the change under the
+  cursor (Ctrl+1, Ctrl+3, Ctrl+2; also in the right-click menu), whichever pane
+  has the cursor
 - In a three-way merge, changes you have already taken from a side or edited
   fade, so what is left to decide keeps its colour
 - Next/previous change and conflict, find, go to line
@@ -160,6 +163,7 @@ Where programs such as `qmeld.exe` may not be run, use `python -m qmeld` (or
 | Alt+[ , Alt+] | Copy the change above the line, to the left, right |
 | Alt+; , Alt+' | Copy the change below the line, to the left, right |
 | Alt+Delete | Delete the change |
+| Ctrl+1, Ctrl+3, Ctrl+2 | Three-way: take the left, the right, or both (left then right) into the result |
 | Alt+PgDown, Alt+PgUp | Next, previous pane |
 | Ctrl+S, Ctrl+Shift+L | Save, save all |
 | Ctrl+F, Ctrl+G or F3, Ctrl+Shift+G or Shift+F3 | Find, find next, find previous (Esc closes the bar) |
