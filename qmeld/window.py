@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
+from qmeld import icons
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.prefsdialog import PreferencesDialog
@@ -340,7 +341,11 @@ class CompareWindow(QMainWindow):
             act = lookup(name)
             if act is None:
                 continue
-            if act.icon().isNull() and name in self.TOOL_ICONS:
+            drawn = icons.icon(name, self.palette().windowText().color())
+            if drawn is not None:  # redrawn each time: the colour follows the scheme
+                act.setIcon(drawn)
+                act.setIconVisibleInMenu(False)
+            elif act.icon().isNull() and name in self.TOOL_ICONS:
                 act.setIcon(style.standardIcon(self.TOOL_ICONS[name]))
                 act.setIconVisibleInMenu(False)
             self.toolbar.addAction(act)
