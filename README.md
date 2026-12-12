@@ -39,6 +39,9 @@ change summary in the toolbar.*
 - When another program changes a file that is open, a notice under the panes
   (on returning to the window or the tab) offers to reload it or leave it; saving
   over a changed file asks first
+- Detail pane (View > Show Detail Pane): the change under the cursor in full, one
+  pane above the next, long lines wrapped inside the strip, character-level
+  differences coloured
 - Ignore white space (trailing, changes in amount, all), case and blank lines
 - Syntax highlighting (Pygments, chosen by file name), line numbers, visible
   white space

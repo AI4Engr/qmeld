@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QKeySequence, QTextCursor
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QMessageBox, QWidget
 
 from qmeld.chunkmap import ChunkMap
+from qmeld.detailpane import MAX_LINES, DetailPane
 from qmeld.editor import DiffEditor
 from qmeld.fileio import FileInfo, changed_on_disk, decode, decode_as, disk_mtime, save_file
 from qmeld.findbar import FindBar
@@ -137,6 +138,9 @@ class FileDiffView(QWidget):
         layout.addWidget(self.changebar, 4, 0, 1, col)
         self.changebar.accepted.connect(self.reload_changed)
         self.changebar.dismissed.connect(self.keep_changed)
+        self.detail = DetailPane(n, self)
+        self.detail.hide()
+        layout.addWidget(self.detail, 5, 0, 1, col)
         self.findbar = FindBar(self)
         layout.addWidget(self.findbar, 3, 0, 1, col)
         self.findbar.find_requested.connect(self._find)
@@ -396,7 +400,47 @@ class FileDiffView(QWidget):
         self.queue_draw()
         if hasattr(self, "_actions"):
             self._update_take_actions()
+        self._update_detail()
         self.progress_changed.emit()
+
+    # -- detail pane ----------------------------------------------------------
+
+    def set_detail_pane(self, show: bool) -> None:
+        self.detail.setVisible(show)
+        if show:
+            self._update_detail()
+
+    def detail_pane_shown(self) -> bool:
+        return not self.detail.isHidden()
+
+    def _update_detail(self) -> None:
+        if self.detail.isHidden():
+            return
+        index = self.cursor_chunk
+        if index is None:
+            self.detail.clear()
+            return
+        conflict = index in self.model.differ.conflicts
+        captions, texts, tags = [], [], []
+        for i in range(self.num_panes):
+            chunk = self.model.pane_chunk(index, i)
+            lines_of = i
+            if chunk is None and self.num_panes == 3:
+                # This side did not change here: it reads as the middle does
+                chunk, lines_of = self.model.pane_chunk(index, 1), 1
+            if chunk is None:
+                text, tag = None, None
+            else:
+                lines = self.model.lines[lines_of][chunk.start_a:chunk.end_a]
+                if len(lines) > MAX_LINES:
+                    lines = lines[:MAX_LINES] + [f"… {len(lines) - MAX_LINES} more lines"]
+                text = "\n".join(lines) if lines else None
+                tag = None if lines_of != i else ("conflict" if conflict else chunk.tag)
+            name = self.roles[i] if self.roles else os.path.basename(self.paths[i] or "") or f"Pane {i + 1}"
+            captions.append(name)
+            texts.append(text)
+            tags.append(tag)
+        self.detail.set_change(captions, texts, tags, self.editors[0].font())
 
     def current_chunk_for(self, from_pane: int, to_pane: int):
         """The cursor's change, as seen from ``from_pane`` towards ``to_pane``."""

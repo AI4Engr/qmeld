@@ -75,6 +75,8 @@ class CompareWindow(QMainWindow):
         self.syntax_action.setChecked(self.syntax)
         self.whitespace = settings().value("view/whitespace", False, type=bool)
         self.whitespace_action.setChecked(self.whitespace)
+        self.detail_pane = settings().value("view/detail_pane", False, type=bool)
+        self.detail_action.setChecked(self.detail_pane)
         if widget is not None:
             self.add_tab(widget)
 
@@ -97,6 +99,7 @@ class CompareWindow(QMainWindow):
             widget.apply_editor_prefs(self.editor_prefs)
             widget.set_line_numbers(self.line_numbers)
             widget.set_show_whitespace(self.whitespace)
+            widget.set_detail_pane(self.detail_pane)
             widget.set_compare_options(self.compare_options)
             widget.set_display_actions(
                 [self.line_numbers_action, self.whitespace_action, self.syntax_action]
@@ -472,6 +475,9 @@ class CompareWindow(QMainWindow):
         self.line_numbers_action = QAction("Show &Line Numbers", self)
         self.line_numbers_action.setCheckable(True)
         self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
+        self.detail_action = QAction("Show &Detail Pane", self)
+        self.detail_action.setCheckable(True)
+        self.detail_action.toggled.connect(self._toggle_detail)
         self.whitespace_action = QAction("Show &Whitespace", self)
         self.whitespace_action.setCheckable(True)
         self.whitespace_action.toggled.connect(self._toggle_whitespace)
@@ -746,6 +752,7 @@ class CompareWindow(QMainWindow):
         self.view_menu.addAction(self.line_numbers_action)
         self.view_menu.addAction(self.whitespace_action)
         self.view_menu.addAction(self.syntax_action)
+        self.view_menu.addAction(self.detail_action)
         self.view_menu.addSeparator()
         ignore = self.view_menu.addMenu("&Ignore Differences")
         ignore.addActions(list(self.space_actions.values()))
@@ -868,6 +875,12 @@ class CompareWindow(QMainWindow):
         for v in self.views():
             v.set_show_whitespace(show)
         settings().setValue("view/whitespace", show)
+
+    def _toggle_detail(self, show: bool) -> None:
+        self.detail_pane = show
+        for v in self.views():
+            v.set_detail_pane(show)
+        settings().setValue("view/detail_pane", show)
 
     def _toggle_syntax(self, on: bool) -> None:
         self.syntax = on
