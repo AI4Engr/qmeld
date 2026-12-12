@@ -1,72 +1,111 @@
 # qmeld
 
-[Meld](https://meldmerge.org/) ported to Qt (PySide6). The diff and merge
-engine is Meld's own, vendored unchanged (see `qmeld/_vendor/UPSTREAM` for the
-pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
+**Meld's diff and merge engine with a Qt interface.**
 
-Status: two- and three-way file comparison and merge, with character-level
-highlighting inside changed lines, find, go to line and optional line
-numbers and syntax highlighting (Pygments, chosen by file name; View >
-Syntax Highlighting turns it off). Two- and three-way folder comparison (with Meld's name filters and
-status filters, ignore case, text filters) opens files in tabs and can copy
-to the neighbouring folder (Alt+Left / Alt+Right) or delete (Delete, to the
-trash). Alt+Up / Alt+Down jump between differing rows; the filter and
-comparison options are remembered between runs. File > Preferences (Ctrl+,)
-sets the editor font and tab width, the colour scheme, and edits the folder
-comparison filters. A version control view (git only) lists a repository's changes, opens a file
-against HEAD or a conflict as a three-way merge, and runs add, unstage,
-commit, revert, remove, resolve, pull and push with the output in a console.
-Text panes scroll by pixels, and mouse wheel scrolling is eased (the easing can
-be switched off in Preferences); touchpads follow the fingers exactly.
-Like Meld, the window has a header bar instead of a title bar and menu bar:
-the toolbar, the title and the window buttons share one row, and the menus are
-behind the button at its right end (set `QMELD_NATIVE_TITLEBAR=1` for the
-system title bar and a menu bar). The toolbar (View > Show Toolbar) follows
-the current tab. Each text pane has
-its full path above it and a status strip below: a Display menu (line
-numbers, whitespace, syntax highlighting), encoding, language and cursor
-position.
-View > Ignore Differences makes file comparisons ignore trailing white space,
-changes in the amount of white space, all white space, case, or blank lines
-(the text in the panes is never altered); the choice is remembered, the
-toolbar summary says what is being ignored, and `--ignore-space`,
-`--ignore-case` and `--ignore-blank-lines` set it from the command line.
+qmeld compares and merges files and folders with the comparison engine of
+[Meld](https://meldmerge.org/), vendored from the upstream project, and a
+PySide6 (Qt) interface in place of Meld's GTK one. It adds no diff algorithm
+of its own: the diffs, chunks and three-way merges come from Meld's code.
 
-## Install and run
+![Three-way merge in qmeld](docs/images/three-way.png)
 
-    pip install -e .
-    qmeld a.txt b.txt                  # two-way
-    qmeld local.txt base.txt remote.txt # three-way, middle pane is the result
-    qmeld local base remote -o merged   # middle pane saves to `merged`
-    qmeld --auto-merge local base remote -o merged  # pre-merged; conflicts marked (??)
-    qmeld dirA dirB [dirC]              # folder comparison; Enter opens a file in a tab
-    qmeld dir file                      # compares the file with its namesake in dir
-    qmeld repo                          # changes in a git repository
+*A three-way merge: local, the merge result (middle) and remote, with the
+change summary in the toolbar.*
 
-Needs Python 3.10+, PySide6 and Pygments.
+## Features
 
-## Keys
+### File comparison and merge
+- Two-way and three-way comparison
+- Character-level highlighting inside changed lines
+- Push, pull, copy above/below and delete for each change; merge all
+  non-conflicting changes
+- Automatic merge that marks conflicting lines with `(??)`
+- Next/previous change and conflict, find, go to line
+- Ignore white space (trailing, changes in amount, all), case and blank lines
+- Syntax highlighting (Pygments, chosen by file name), line numbers, visible
+  white space
+- Pixel-based scrolling with optional easing
 
-Same as Meld: Alt+Left/Right push the change under the cursor, Alt+Shift+
-Left/Right pull it, Alt+Delete deletes it, Alt+[ ] ; ' copy it up/down,
-Alt+Up/Down (or Ctrl+E/D) previous/next change, Ctrl+J/K previous/next
-conflict, Ctrl+S save. Ctrl+F finds in the focused pane (F3 / Shift+F3 for
-next / previous, Esc closes the bar), Ctrl+I goes to a line. View > Show Line
-Numbers is remembered between runs. On the buttons between the panes, hold Shift to delete
-instead of replace, or Ctrl to copy up/down.
+### Folder comparison
+- Two-way and three-way
+- Name, status and text filters; case-insensitive comparison
+- Copy to the neighbouring folder; delete to the trash
+- Open a file comparison in a tab (Enter)
+- Filter and comparison options are remembered
 
-## Use as a git mergetool
+### Git
+- Repository view of changed files
+- Compare a working file with HEAD, or open a conflict as a three-way merge
+- Add, unstage, commit, revert, remove, resolve, pull and push, with the
+  command output in a console
+- Use as `git difftool` and `git mergetool` (see below)
 
-The exit status is 0 only if the merge result (middle pane) was saved, so git
-can trust it:
+### Interface
+- One header bar with the toolbar, title and window buttons; the menus are
+  behind the button at its right end. `QMELD_NATIVE_TITLEBAR=1` switches to
+  the system title bar and a menu bar (macOS always uses the system one).
+- Toolbar that follows the current tab; per-pane path and status strip
+  (encoding, language, cursor position); light, dark or system colour scheme
+- Preferences for editor font, tab width, colour scheme, easing and the
+  folder comparison filters
+
+## Installation
+
+Requires Python 3.10 or later; PySide6 and Pygments are installed as
+dependencies. qmeld is not published on PyPI and there is no installer or
+portable package: install it from a checkout of the repository.
+
+    pip install .
+
+For development, install it editable with the test dependencies:
+
+    pip install -e ".[test]"
+
+To build a wheel: `pip wheel . --no-deps -w dist`.
+
+Start it with the `qmeld` command, or, without the launcher executable that
+pip creates, with Python:
+
+    python -m qmeld a.txt b.txt
+
+## Usage
+
+    qmeld a.txt b.txt                    # two-way file comparison
+    qmeld local.txt base.txt remote.txt  # three-way; the middle pane is the merge result
+    qmeld local base remote -o merged    # the middle pane saves to `merged`
+    qmeld --auto-merge local base remote -o merged   # pre-merged; conflicts marked (??)
+    qmeld dirA dirB [dirC]               # folder comparison; Enter opens a file in a tab
+    qmeld dir file                       # the file against its namesake in dir
+    qmeld path/to/repo                   # changes in a git repository (or a folder in one)
+
+In a three-way comparison the left and right panes are the two changed
+versions and the **middle pane is the merge result**. It starts as the common
+ancestor, or as the automatic merge with `--auto-merge`. `-o` names the file
+the middle pane saves to; without it the middle pane saves over the second file
+(with `--auto-merge` it has no file name and asks for one).
+
+Options that set what counts as a difference for this run (View > Ignore
+Differences sets and remembers them):
+
+    --ignore-space {trailing,change,all}    -i, --ignore-case    --ignore-blank-lines
+
+## Git integration
+
+### As the merge tool
 
     git config merge.tool qmeld
     git config mergetool.qmeld.trustExitCode true
     git config mergetool.qmeld.cmd 'qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'
 
-If `qmeld.exe` is not allowed, run the package with Python instead: replace
-`qmeld` by `python -m qmeld` (or `py -m qmeld`) everywhere above, for example
-`git config mergetool.qmeld.cmd 'python -m qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'`.
+Then run `git mergetool`. The window shows `$LOCAL` on the left, the result in
+the middle (starting from `$BASE`) and `$REMOTE` on the right.
+
+The exit status is 0 if the result pane was saved at least once, and 1 if it
+never was; Git, with `trustExitCode`, then treats the merge as failed. **This
+only says the file was saved, not that the conflicts are resolved.** qmeld does
+not check for leftover conflicts or `(??)` markers, and it does not notice edits
+made after the last save, so look the result over before saving. (Exit status 2
+means a file could not be read.)
 
 ### As the diff tool
 
@@ -74,15 +113,92 @@ If `qmeld.exe` is not allowed, run the package with Python instead: replace
     git config difftool.prompt false
     git config difftool.qmeld.cmd 'qmeld "$LOCAL" "$REMOTE"'
 
-then `git difftool` (Git calls qmeld once per changed file). To browse the changes of the repository you are in,
-run `qmeld .` (or `qmeld path/to/repo`): the version control view lists them,
-and a double click opens a file against HEAD.
+Then run `git difftool`; Git starts qmeld once per changed file. To browse a
+repository's changes in one window instead, run `qmeld .` (see Usage).
 
-## Tests
+### Without the `qmeld` executable
 
-    pip install -e .[test]
+Where programs such as `qmeld.exe` may not be run, use `python -m qmeld` (or
+`py -m qmeld`) in place of `qmeld` in the commands above, for example:
+
+    git config mergetool.qmeld.cmd 'python -m qmeld "$LOCAL" "$BASE" "$REMOTE" -o "$MERGED"'
+
+## Keyboard shortcuts
+
+### File comparison
+
+| Keys | Action |
+| --- | --- |
+| Alt+Down or Ctrl+D, Alt+Up or Ctrl+E | Next, previous change |
+| Ctrl+K, Ctrl+J | Next, previous conflict |
+| Alt+Left, Alt+Right | Push the change to the left, right |
+| Alt+Shift+Right, Alt+Shift+Left | Pull the change from the left, right |
+| Alt+[ , Alt+] | Copy the change above the line, to the left, right |
+| Alt+; , Alt+' | Copy the change below the line, to the left, right |
+| Alt+Delete | Delete the change |
+| Alt+PgDown, Alt+PgUp | Next, previous pane |
+| Ctrl+S, Ctrl+Shift+L | Save, save all |
+| Ctrl+F, Ctrl+G or F3, Ctrl+Shift+G or Shift+F3 | Find, find next, find previous (Esc closes the bar) |
+| Ctrl+I | Go to line |
+
+On the buttons between the panes, hold Shift to delete instead of replace, or
+Ctrl to copy above/below.
+
+### Folder and repository views
+
+| Keys | Action |
+| --- | --- |
+| Enter | Compare (open) the selected file |
+| Alt+Down, Alt+Up | Next, previous difference |
+| Alt+Left, Alt+Right | Copy to the left, right (folder comparison) |
+| Delete | Delete the selected item, to the trash (folder comparison) |
+| F5 | Refresh |
+
+### Window
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+, | Preferences |
+| Ctrl+W | Close tab |
+| Ctrl+Q | Quit |
+
+## Preferences
+
+File > Preferences (Ctrl+,) sets the editor font and size, tab width, the
+colour scheme (system, light, dark), mouse wheel easing and the folder
+comparison filters. The View menu holds line numbers, visible white space,
+syntax highlighting, the toolbar and the ignore options. All of these are
+remembered, in `qmeld/qmeld.ini` under the user's configuration directory
+(`%APPDATA%` on Windows, `~/.config` on Linux).
+
+## Architecture
+
+- `qmeld/_vendor/meld/` holds the engine taken from Meld: the diff matchers,
+  filters, the folder comparison logic and the git support. Most files are
+  copied with only mechanical import rewrites; a few modules that mix GTK code
+  with plain logic have just their plain definitions extracted. The upstream
+  commit is recorded in `qmeld/_vendor/UPSTREAM`, and `maint/vendor.py` repeats
+  the import:
+
+      python maint/vendor.py /path/to/meld-checkout
+
+- `qmeld/gi_shim.py` stands in for the few GLib and Gio calls the engine makes.
+- `qmeld/model.py` wraps Meld's `Differ` for one comparison, including the
+  ignore options. `filediff.py`, `dirview.py` and `vcview.py` are the file,
+  folder and repository views; `window.py` is the tabbed window with its header
+  bar and menus. Everything outside `_vendor` is qmeld's own Qt code.
+
+## Development and testing
+
+    pip install -e ".[test]"
     QT_QPA_PLATFORM=offscreen python -m pytest
 
-## Updating the vendored engine
+(In PowerShell, set `$env:QT_QPA_PLATFORM = "offscreen"` first.) The tests use
+a temporary settings directory and never touch your own settings.
 
-    python maint/vendor.py /path/to/meld-checkout
+## License and acknowledgments
+
+GPL-2.0-or-later, the same as Meld; see `LICENSE`. qmeld builds on the work of
+the [Meld](https://meldmerge.org/) authors: the engine in `qmeld/_vendor/meld/`
+is theirs, taken from the upstream repository at the commit recorded in
+`qmeld/_vendor/UPSTREAM`.
