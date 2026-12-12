@@ -48,7 +48,7 @@ def test_undo_redo_find_have_drawn_icons(qtbot):
     w = CompareWindow(FileDiffView(["a\n", "b\n"]))
     qtbot.addWidget(w)
     by_name = {a.text().replace("&", ""): a for a in w.toolbar.actions() if not a.isSeparator()}
-    for name in ("Undo", "Redo", "Find"):
+    for name in ("Undo", "Redo", "Find…"):
         icon = by_name[name].icon()
         assert not icon.isNull()
         assert not icon.pixmap(16, 16).toImage().isNull()
