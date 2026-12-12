@@ -25,7 +25,7 @@ def three(tmp_path):
 # -- argument handling ------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [["a"], ["a", "b", "c", "d"], []])
+@pytest.mark.parametrize("argv", [["a"], ["a", "b", "c", "d"]])
 def test_rejects_wrong_file_count(argv, capsys):
     with pytest.raises(SystemExit) as e:
         cli.parse_args(argv)

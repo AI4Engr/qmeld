@@ -49,6 +49,9 @@ change summary in the toolbar.*
 - One header bar with the toolbar, title and window buttons; the menus are
   behind the button at its right end. `QMELD_NATIVE_TITLEBAR=1` switches to
   the system title bar and a menu bar (macOS always uses the system one).
+- A New comparison page (File > New Comparison, Ctrl+N; also what opens when
+  qmeld is started without arguments): choose files, folders or a repository,
+  open a blank comparison, or go back to a recent one
 - File > Compare Files… / Compare Folders…, or drop files or folders on the
   window
 - Toolbar that follows the current tab; per-pane path and status strip
@@ -84,6 +87,7 @@ pip creates, with Python:
     qmeld dirA dirB [dirC]               # folder comparison; Enter opens a file in a tab
     qmeld dir file                       # the file against its namesake in dir
     qmeld path/to/repo                   # changes in a git repository (or a folder in one)
+    qmeld                                # the New comparison page
 
 In a three-way comparison the left and right panes are the two changed
 versions and the **middle pane is the merge result**. It starts as the common

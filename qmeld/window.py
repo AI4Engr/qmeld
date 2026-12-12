@@ -15,6 +15,7 @@ from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.model import CompareOptions
 from qmeld.prefsdialog import PreferencesDialog
+from qmeld.startpage import StartPage, remember
 from qmeld.vcview import VcView
 from qmeld.vctree import DiffPlan
 from qmeld.fileio import FileInfo, load_file, looks_binary
@@ -107,6 +108,11 @@ class CompareWindow(QMainWindow):
             )
         elif isinstance(widget, VcView):
             widget.open_requested.connect(lambda path, w=widget: self.open_vc_file(path, w))
+        elif isinstance(widget, StartPage):
+            widget.compare_requested.connect(lambda paths, w=widget: self._start_compare(w, paths))
+            widget.repository_requested.connect(lambda path, w=widget: self._start_repository(w, path))
+            widget.blank_requested.connect(lambda w=widget: self._start_blank(w))
+            widget.recent_requested.connect(lambda kind, paths, w=widget: self._start_recent(w, kind, paths))
         index = self.tabs.addTab(widget, "")
         self.tabs.setCurrentIndex(index)
         self._update_titles()
@@ -135,6 +141,7 @@ class CompareWindow(QMainWindow):
             view = DirView(paths)
             self.add_tab(view)
             view.refresh()
+            remember("folder", paths)
             return view
         if any(dirs):
             names = {os.path.basename(p) for p, d in zip(paths, dirs) if not d}
@@ -145,7 +152,66 @@ class CompareWindow(QMainWindow):
                 return None
             name = names.pop()
             paths = [os.path.join(p, name) if d else p for p, d in zip(paths, dirs)]
-        return self.open_files(paths)
+        view = self.open_files(paths)
+        if view is not None:
+            remember("file", paths)
+        return view
+
+    # -- the New comparison page ------------------------------------------------
+
+    def show_start_page(self) -> StartPage:
+        for w in self._widgets():
+            if isinstance(w, StartPage):
+                w.reload_recent()
+                self.tabs.setCurrentWidget(w)
+                return w
+        page = StartPage()
+        self.add_tab(page)
+        return page
+
+    def _replace_start_page(self, page: StartPage, opened: QWidget | None) -> None:
+        """Once something opened from the page, the page has done its job."""
+        if opened is not None and self.tabs.indexOf(page) >= 0 and self.tabs.count() > 1:
+            self.close_tab(self.tabs.indexOf(page))
+
+    def _start_compare(self, page: StartPage, paths: list[str]) -> None:
+        self._replace_start_page(page, self.open_paths(paths))
+
+    def _start_recent(self, page: StartPage, kind: str, paths: list[str]) -> None:
+        if kind == "repository":
+            self._start_repository(page, paths[0])
+        else:
+            self._start_compare(page, paths)
+
+    def _start_repository(self, page: StartPage, path: str) -> None:
+        self._replace_start_page(page, self.open_repository(path))
+
+    def _start_blank(self, page: StartPage) -> None:
+        self._replace_start_page(page, self.open_blank())
+
+    def open_blank(self) -> FileDiffView:
+        """Two empty panes to type or paste into."""
+        view = FileDiffView(["", ""], paths=[None, None], infos=[FileInfo(), FileInfo()])
+        self.add_tab(view)
+        return view
+
+    def open_repository(self, path: str) -> QWidget | None:
+        """The changes of the repository containing ``path`` (a folder or a file)."""
+        from qmeld.vctree import find_vcs
+
+        path = os.path.abspath(path)
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "Cannot open", f"{path} does not exist.")
+            return None
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        found = find_vcs(folder)
+        if not found:
+            QMessageBox.warning(self, "Cannot open", f"{folder} is not in a version controlled folder.")
+            return None
+        view = VcView(found[0](folder))
+        self.add_tab(view)
+        remember("repository", [folder])
+        return view
 
     def ask_files(self) -> None:
         paths, _filter = QFileDialog.getOpenFileNames(
@@ -338,6 +404,9 @@ class CompareWindow(QMainWindow):
         self.open_files_action.triggered.connect(self.ask_files)
         self.open_folders_action = QAction("Compare &Folders…", self)
         self.open_folders_action.triggered.connect(self.ask_folders)
+        self.new_comparison_action = QAction("&New Comparison", self)
+        self.new_comparison_action.setShortcut(QKeySequence.StandardKey.New)
+        self.new_comparison_action.triggered.connect(self.show_start_page)
         self.preferences_action = QAction("&Preferences…", self)
         self.preferences_action.setShortcut(QKeySequence("Ctrl+,"))
         self.preferences_action.triggered.connect(self.show_preferences)
@@ -347,7 +416,7 @@ class CompareWindow(QMainWindow):
 
         if self.custom_header:
             # No menu bar to carry the shortcuts, so the window owns them.
-            for act in (self.open_files_action, self.close_tab_action, self.preferences_action, self.quit_action):
+            for act in (self.new_comparison_action, self.open_files_action, self.close_tab_action, self.preferences_action, self.quit_action):
                 self.addAction(act)
             self.file_menu = QMenu("&File", self)
             self.edit_menu = QMenu("&Edit", self)
@@ -426,6 +495,7 @@ class CompareWindow(QMainWindow):
         w = self.tabs.currentWidget()
         for menu in (self.file_menu, self.edit_menu, self.changes_menu, self.view_menu):
             menu.clear()
+        self.file_menu.addAction(self.new_comparison_action)
         self.file_menu.addAction(self.open_files_action)
         self.file_menu.addAction(self.open_folders_action)
         self.file_menu.addSeparator()
@@ -800,6 +870,8 @@ class CompareWindow(QMainWindow):
             return os.path.basename(os.path.abspath(widget.vc.location)) + f" ({widget.vc.NAME})"
         if isinstance(widget, DirView):
             return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
+        if isinstance(widget, StartPage):
+            return "New comparison"
         return ""
 
     def _update_titles(self) -> None:

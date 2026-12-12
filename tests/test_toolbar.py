@@ -109,4 +109,5 @@ def test_file_menu_offers_open_commands(qtbot):
     w = CompareWindow(FileDiffView(["a\n", "b\n"]))
     qtbot.addWidget(w)
     acts = w.file_menu.actions()
-    assert acts[0] is w.open_files_action and acts[1] is w.open_folders_action
+    assert acts[0] is w.new_comparison_action
+    assert acts[1] is w.open_files_action and acts[2] is w.open_folders_action

@@ -23,10 +23,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     p.add_argument(
         "files",
-        nargs="+",
+        nargs="*",
         metavar="PATH",
         help="2 or 3 files or folders; or one folder in a git repository to "
-        "see its changes",
+        "see its changes; none opens the New comparison page",
     )
     p.add_argument(
         "--auto-merge",
@@ -45,6 +45,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     args = p.parse_args(argv)
     args.vc = None
+    args.start_page = not args.files
+    if args.start_page:
+        if args.output or args.auto_merge:
+            p.error("--output and --auto-merge need three files")
+        args.folders = False
+        return args
     if len(args.files) == 1:
         from qmeld.vctree import find_vcs
 
@@ -82,6 +88,10 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def build_view(args: argparse.Namespace):
     """Build the comparison view (files or folders). Raises OSError."""
+    if args.start_page:
+        from qmeld.startpage import StartPage
+
+        return StartPage()
     if args.vc:
         from qmeld.vcview import VcView
 
