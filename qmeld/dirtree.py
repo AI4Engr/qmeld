@@ -144,6 +144,8 @@ class Entry:
     mode: int = -1
     #: Shown instead of the file name, e.g. ``link ⟶ target`` for symlinks.
     text: str | None = None
+    #: Extra detail shown in the version control view (e.g. "Staged").
+    meta: str = ""
 
     @property
     def exists(self) -> bool:
