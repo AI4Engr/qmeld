@@ -61,8 +61,12 @@ class ChunkMap(QWidget):
     def _editor(self):
         return self.view.editors[self.pane]
 
-    def _lines(self) -> int:
-        return max(1, self._editor().document().blockCount())
+    def _lines(self) -> float:
+        """Lines the strip stands for: the whole file, but at least what fits on
+        screen. A file shorter than the window then keeps its marks level with
+        its lines, as a scroll bar's thumb does, instead of being stretched."""
+        ed = self._editor()
+        return max(1.0, ed.document().blockCount(), ed.visible_lines())
 
     def _scale(self) -> float:
         return self.height() / self._lines()
@@ -108,7 +112,7 @@ class ChunkMap(QWidget):
 
     def _ensure_marks(self) -> QPixmap:
         ed = self._editor()
-        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount())
+        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount(), round(self._lines(), 2))
         if self._pixmap is None or self._pixmap_key != key:
             self._pixmap, self._pixmap_key = self._render_chunks(), key
         return self._pixmap
@@ -125,7 +129,7 @@ class ChunkMap(QWidget):
         painter = QPainter(self)
         painter.drawPixmap(0, 0, pix)
         scale = self._scale()
-        total = self._lines()
+        total = ed.document().blockCount()
 
         mark = self._current_mark()
         if mark is not None:
@@ -178,9 +182,8 @@ class ChunkMap(QWidget):
     def _scroll_to(self, y: float) -> None:
         ed = self._editor()
         frac = min(max(y / max(1, self.height()), 0.0), 1.0)
-        total = ed.document().blockCount()
         ed.stop_scrolling()
-        ed.scroll_to_pixel((frac * total - ed.visible_lines() / 2) * ed.line_height())
+        ed.scroll_to_pixel((frac * self._lines() - ed.visible_lines() / 2) * ed.line_height())
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:

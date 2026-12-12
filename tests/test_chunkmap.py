@@ -157,3 +157,21 @@ def test_open_conflicts_are_marked_and_settled_ones_are_not(qtbot):
     assert [m.open for m in mid.marks] == [False, True]
     assert "Unresolved" not in mid.describe(mid.marks[0])
     assert "Unresolved conflict" in mid.describe(mid.marks[1])
+
+
+def test_marks_of_a_short_file_stay_level_with_its_lines(qtbot):
+    """A 4-line file in a tall window: the change on line 4 is near the top, not
+    three quarters of the way down."""
+    v = shown(qtbot, [numbered(4, [3]), numbered(4)], size=(900, 700))
+    cmap, ed = v.chunkmaps[0], v.editors[0]
+    cmap._ensure_marks()
+    mark = cmap.marks[0]
+    assert mark.top == pytest.approx(3 * ed.line_height() * cmap.height() / ed.view_height(), abs=1.5)
+    assert mark.top < cmap.height() * 0.2
+    img = cmap.grab().toImage()
+    assert img.height() > 0
+
+
+def test_a_long_file_still_fills_the_strip(big):
+    cmap = big.chunkmaps[0]
+    assert cmap._lines() == big.editors[0].document().blockCount()
