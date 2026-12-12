@@ -5,6 +5,8 @@ Exit status (so qmeld can be a ``git mergetool`` with ``trustExitCode``):
 * 0  normal; for a 3-way comparison, only if the middle (merge) pane was saved
 * 1  3-way comparison closed without saving the middle pane
 * 2  usage or file error
+
+Arguments may also be folders (2 or 3 of them) for a folder comparison.
 """
 from __future__ import annotations
 
@@ -16,23 +18,39 @@ import sys
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="qmeld",
-        description="Meld, ported to Qt. Compare two files, or merge three "
-        "(LOCAL BASE REMOTE: the middle pane is the merge result).",
+        description="Meld, ported to Qt. Compare two files or folders, or merge "
+        "three files (LOCAL BASE REMOTE: the middle pane is the merge result).",
     )
-    p.add_argument("files", nargs="+", metavar="FILE", help="2 or 3 files to compare")
+    p.add_argument("files", nargs="+", metavar="PATH", help="2 or 3 files or folders")
     p.add_argument(
         "-o", "--output", help="file the middle pane saves to (3-way merge only)"
     )
     args = p.parse_args(argv)
     if len(args.files) not in (2, 3):
-        p.error("expected 2 or 3 files")
+        p.error("expected 2 or 3 files or folders")
     if args.output and len(args.files) != 3:
         p.error("--output needs three files")
+    dirs = [os.path.isdir(f) for f in args.files]
+    if any(dirs) and args.output:
+        p.error("--output only applies to files")
+    if any(dirs) and not all(dirs):
+        # "qmeld folder file": compare the file with its namesake in the folder.
+        names = [os.path.basename(f) for f, d in zip(args.files, dirs) if not d]
+        if len(set(names)) != 1:
+            p.error("cannot compare files with different names to a folder")
+        args.files = [
+            os.path.join(f, names[0]) if d else f for f, d in zip(args.files, dirs)
+        ]
+    args.folders = all(dirs)
     return args
 
 
 def build_view(args: argparse.Namespace):
-    """Load the files and build the comparison view. Raises OSError."""
+    """Build the comparison view (files or folders). Raises OSError."""
+    if args.folders:
+        from qmeld.dirview import DirView
+
+        return DirView(args.files)
     from qmeld.filediff import FileDiffView
     from qmeld.fileio import load_file
 
@@ -51,7 +69,10 @@ def build_view(args: argparse.Namespace):
 
 
 def exit_code(view) -> int:
-    if view.num_panes == 3 and not view.merge_saved():
+    from qmeld.filediff import FileDiffView
+
+
+    if isinstance(view, FileDiffView) and view.num_panes == 3 and not view.merge_saved():
         return 1
     return 0
 

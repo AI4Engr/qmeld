@@ -6,6 +6,7 @@ kept so that saving writes the file back the way it was found.
 from __future__ import annotations
 
 import codecs
+import os
 from dataclasses import dataclass
 
 
@@ -50,7 +51,19 @@ def load_file(path: str) -> tuple[str, FileInfo]:
         return decode(f.read())
 
 
+def looks_binary(path: str) -> bool:
+    """Whether the start of the file has a NUL byte (like Meld's check)."""
+    try:
+        with open(path, "rb") as f:
+            return b"\x00" in f.read(8000)
+    except OSError:
+        return False
+
+
 def save_file(path: str, text: str, info: FileInfo) -> None:
     data = encode(text, info)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)  # a file new to this side of a folder compare
     with open(path, "wb") as f:
         f.write(data)

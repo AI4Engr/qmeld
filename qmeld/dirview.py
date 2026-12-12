@@ -1,0 +1,488 @@
+"""Folder comparison view: one tree per folder, rows lined up across them.
+
+All the trees show the same ``QStandardItemModel``; each hides the columns of
+the other panes. Selection, expansion and scrolling are kept in step, so a
+row is one file (or folder) seen in every pane.
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime
+
+from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeySequence, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QGridLayout,
+    QHeaderView,
+    QLabel,
+    QStyle,
+    QTreeView,
+    QWidget,
+)
+
+from qmeld import theme
+from qmeld.dirtree import DirComparison, Node, ScanOptions, State
+
+COLUMNS = ("Name", "Size", "Modification time")
+NODE_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def format_size(size: int) -> str:
+    if size < 0:
+        return ""
+    if size < 1024:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("KB", "MB", "GB", "TB"):
+        value /= 1024
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}"
+    return ""
+
+
+def format_time(mtime: float) -> str:
+    if mtime <= -2147483648:
+        return ""
+    try:
+        return datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+class DirView(QWidget):
+    #: Emitted with one path per pane when a file row is activated; a file
+    #: that does not exist yet is compared as empty.
+    open_requested = Signal(list)
+    #: Progress and result text for the status line.
+    status_changed = Signal(str)
+    #: Emitted when a scan has finished and the rows are in place.
+    scan_finished = Signal()
+
+    def __init__(
+        self,
+        roots: list[str],
+        options: ScanOptions | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.roots = [os.path.abspath(r) for r in roots]
+        self.num_panes = len(roots)
+        self.options = options or ScanOptions()
+        self.comparison: DirComparison | None = None
+        self.focus_pane = 0
+        self.scanning = False
+        self._steps = None
+        self._expanded_before: set[str] | None = None
+        self._selected_before: list[str] = []
+        self._syncing = False
+
+        self.model = QStandardItemModel(self)
+        self.model.setHorizontalHeaderLabels(list(COLUMNS) * self.num_panes)
+        self._labels = [QLabel(r, self) for r in self.roots]
+        self.views: list[QTreeView] = []
+        for i in range(self.num_panes):
+            self.views.append(self._make_view(i))
+        self.status = QLabel("", self)
+
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(2)
+        for i in range(self.num_panes):
+            self._labels[i].setToolTip(self.roots[i])
+            self._labels[i].setContentsMargins(4, 2, 4, 2)
+            grid.addWidget(self._labels[i], 0, i)
+            grid.addWidget(self.views[i], 1, i)
+            grid.setColumnStretch(i, 1)
+        grid.addWidget(self.status, 2, 0, 1, self.num_panes)
+
+        style = self.style()
+        self._dir_icon = style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        self._file_icon = style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._pump)
+
+        self._make_actions()
+        self.refresh()
+
+    # -- construction -------------------------------------------------------
+
+    def _make_view(self, pane: int) -> QTreeView:
+        view = QTreeView(self)
+        view.setModel(self.model)
+        if pane:
+            # One selection for all the panes.
+            first = self.views[0]
+            old = view.selectionModel()
+            view.setSelectionModel(first.selectionModel())
+            old.deleteLater()
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        view.setUniformRowHeights(True)
+        view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setAlternatingRowColors(False)
+        view.setExpandsOnDoubleClick(True)
+        base = 3 * pane
+        for col in range(self.model.columnCount()):
+            view.setColumnHidden(col, not base <= col < base + 3)
+        view.setTreePosition(base)
+        header = view.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(base, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(base + 1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(base + 2, QHeaderView.ResizeMode.ResizeToContents)
+        view.activated.connect(self._on_activated)
+        view.expanded.connect(lambda idx, v=view: self._on_expansion(v, idx, True))
+        view.collapsed.connect(lambda idx, v=view: self._on_expansion(v, idx, False))
+        view.installEventFilter(self)
+        if pane != self.num_panes - 1:
+            view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.verticalScrollBar().valueChanged.connect(
+            lambda value, v=view: self._on_scroll(v, value)
+        )
+        return view
+
+    def _make_actions(self) -> None:
+        self._actions: dict[str, QAction] = {}
+
+        def add(name, text, shortcut, slot):
+            act = QAction(text, self)
+            if shortcut:
+                act.setShortcut(QKeySequence(shortcut))
+                act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            act.triggered.connect(lambda _c=False: slot())
+            self.addAction(act)
+            self._actions[name] = act
+
+        add("refresh", "&Refresh", "F5", self.refresh)
+        add("compare", "&Compare", "Return", self.activate_selection)
+        add("expand-all", "&Expand All", "", self.expand_all)
+        add("collapse-all", "Co&llapse All", "", self.collapse_all)
+
+    def action(self, name: str) -> QAction:
+        return self._actions[name]
+
+    # -- events -------------------------------------------------------------
+
+    def eventFilter(self, obj, event):
+        if event.type() == event.Type.FocusIn and obj in self.views:
+            self.focus_pane = self.views.index(obj)
+        return super().eventFilter(obj, event)
+
+    def _on_scroll(self, source: QTreeView, value: int) -> None:
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            for v in self.views:
+                if v is not source:
+                    v.verticalScrollBar().setValue(value)
+        finally:
+            self._syncing = False
+
+    def _on_expansion(self, source: QTreeView, index: QModelIndex, expanded: bool) -> None:
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            index = index.siblingAtColumn(0)
+            for v in self.views:
+                if v is not source:
+                    v.setExpanded(index, expanded)
+        finally:
+            self._syncing = False
+
+    def _on_activated(self, index: QModelIndex) -> None:
+        node = self.node_at(index)
+        if node is not None and node.kind == Node.ITEM and not node.is_dir:
+            self.open_node(node)
+
+    # -- scanning -----------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Scan again, keeping which folders are open and what is selected."""
+        self._timer.stop()
+        if self.comparison is not None:
+            self._expanded_before = {
+                n.relative_path()
+                for n in self.comparison.rows()
+                if n.kind == Node.ITEM and self.is_expanded(n)
+            }
+            self._selected_before = [
+                n.relative_path() for n in self.selected_nodes() if n.kind == Node.ITEM
+            ]
+        self.comparison = DirComparison(self.roots, self.options)
+        self._steps = self.comparison.scan()
+        self.scanning = True
+        self.status_changed.emit("Scanning…")
+        self.status.setText("Scanning…")
+        self._timer.start()
+
+    def scan_now(self) -> None:
+        """Finish the current scan synchronously (for tests and scripts)."""
+        self._timer.stop()
+        while self.scanning:
+            self._pump(budget=None)
+
+    def _pump(self, budget: float | None = 0.03) -> None:
+        if not self.scanning:
+            return
+        import time
+
+        deadline = None if budget is None else time.monotonic() + budget
+        try:
+            while deadline is None or time.monotonic() < deadline:
+                text = next(self._steps)
+                self.status.setText(text)
+        except StopIteration:
+            self._finish_scan()
+            return
+        self._timer.start()
+
+    def _finish_scan(self) -> None:
+        self.scanning = False
+        self._steps = None
+        self._populate()
+        self.scan_finished.emit()
+
+    def _populate(self) -> None:
+        cmp = self.comparison
+        self.model.removeRows(0, self.model.rowCount())
+        self._append(self.model.invisibleRootItem(), cmp.root)
+        top = self.model.index(0, 0)
+        self._syncing = True
+        try:
+            first = self._expanded_before is None
+            wanted = self._expanded_before or set()
+            for node in cmp.rows():
+                if node.kind != Node.ITEM or not node.children:
+                    continue
+                if node.expand if first else node.relative_path() in wanted:
+                    self._expand_with_ancestors(node)
+            for v in self.views:
+                v.setExpanded(top, True)
+        finally:
+            self._syncing = False
+        self._restore_selection()
+        for v in self.views:
+            v.update()
+        self._set_final_status()
+
+    def _set_final_status(self) -> None:
+        cmp = self.comparison
+        n_problems = len(cmp.problems)
+        if cmp.identical() and not n_problems:
+            text = "Folders are identical"
+        else:
+            diffs = sum(
+                1
+                for r in cmp.rows()
+                if r.kind == Node.ITEM and not r.is_dir and r.state not in (State.NORMAL, State.NOCHANGE)
+            )
+            text = f"{diffs} file(s) differ"
+        if n_problems:
+            text += f" — {n_problems} name problem(s)"
+        self.status.setText(text)
+        self.status_changed.emit(text)
+
+    def _restore_selection(self) -> None:
+        sel = self.views[0].selectionModel()
+        sel.clearSelection()
+        for rel in self._selected_before:
+            node = self.comparison.find(rel)
+            index = self.index_for(node) if node else None
+            if index is not None:
+                self.views[0].selectionModel().select(
+                    index,
+                    sel.SelectionFlag.Select | sel.SelectionFlag.Rows,
+                )
+        self._selected_before = []
+
+    # -- model --------------------------------------------------------------
+
+    def _append(self, parent_item: QStandardItem, node: Node) -> None:
+        items = []
+        for pane in range(self.num_panes):
+            items.extend(self._cells(node, pane))
+        items[0].setData(node, NODE_ROLE)
+        parent_item.appendRow(items)
+        for child in node.children:
+            self._append(items[0], child)
+
+    def _cells(self, node: Node, pane: int) -> list[QStandardItem]:
+        entry = node.entries[pane]
+        name, size, mtime = QStandardItem(), QStandardItem(), QStandardItem()
+        italic = False
+        if node.kind == Node.EMPTY:
+            name.setText(node.message)
+            italic = True
+            state = State.EMPTY
+        elif node.kind == Node.ERROR:
+            state = State.ERROR if pane == node.pane else State.NONEXIST
+            if pane == node.pane:
+                name.setText(node.message)
+        else:
+            state = entry.state
+            if entry.exists:
+                name.setText(entry.name if node.parent else os.path.basename(entry.path) or entry.path)
+                name.setIcon(self._dir_icon if entry.is_dir else self._file_icon)
+                if not entry.is_dir:
+                    size.setText(format_size(entry.size))
+                mtime.setText(format_time(entry.mtime))
+            else:
+                italic = True
+        size.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        base = self.palette().base().color()
+        bg, fg = self._colors_for(state, base)
+        for item in (name, size, mtime):
+            item.setEditable(False)
+            if bg is not None:
+                item.setBackground(QBrush(bg))
+            if fg is not None:
+                item.setForeground(QBrush(fg))
+            if italic:
+                font = QFont(self.font())
+                font.setItalic(True)
+                item.setFont(font)
+        name.setToolTip(entry.path if entry.exists else "")
+        return [name, size, mtime]
+
+    @staticmethod
+    def _colors_for(state: State, base: QColor):
+        """(background, foreground) for a cell, from the diff colours."""
+        colors = theme.chunk_colors(base)
+        dark = theme.is_dark(base)
+        if state == State.NEW:
+            return colors["insert"].fill, None
+        if state == State.MODIFIED:
+            return colors["replace"].fill, None
+        if state in (State.ERROR, State.CONFLICT):
+            return colors["conflict"].fill, None
+        if state == State.NONEXIST:
+            return base.lighter(125) if dark else base.darker(106), None
+        if state in (State.NOCHANGE, State.EMPTY):
+            return None, QColor("#888888")
+        return None, None
+
+    def update_node(self, node: Node) -> None:
+        """Re-read one row from disk and redraw it (after a file changed)."""
+        self.comparison.update_state(node)
+        index = self.index_for(node)
+        if index is None:
+            return
+        parent_item = self.model.itemFromIndex(index.parent()) or self.model.invisibleRootItem()
+        row = index.row()
+        was_selected = self.views[0].selectionModel().isRowSelected(row, index.parent())
+        items = []
+        for pane in range(self.num_panes):
+            items.extend(self._cells(node, pane))
+        items[0].setData(node, NODE_ROLE)
+        old_first = parent_item.child(row, 0)
+        # Keep any children (a folder row) under the new first cell.
+        moved = [old_first.takeRow(0) for _ in range(old_first.rowCount())]
+        for r in moved:
+            items[0].appendRow(r)
+        parent_item.removeRow(row)
+        parent_item.insertRow(row, items)
+        if was_selected:
+            self.select_node(node)
+
+    def update_paths(self, paths: list[str | None]) -> None:
+        """Refresh the row whose files are ``paths`` (as given to open_requested)."""
+        if self.comparison is None or self.scanning:
+            return
+        for node in self.comparison.rows():
+            if node.kind == Node.ITEM and [e.path for e in node.entries] == list(paths):
+                self.update_node(node)
+                return
+
+    # -- lookups ------------------------------------------------------------
+
+    def node_at(self, index: QModelIndex) -> Node | None:
+        if not index.isValid():
+            return None
+        return index.siblingAtColumn(0).data(NODE_ROLE)
+
+    def index_for(self, node: Node) -> QModelIndex | None:
+        """The model index (column 0) of a row, found by walking its path."""
+        chain = []
+        n = node
+        while n is not None:
+            chain.append(n)
+            n = n.parent
+        index = QModelIndex()
+        for step in reversed(chain):
+            parent = index
+            index = None
+            for r in range(self.model.rowCount(parent)):
+                cand = self.model.index(r, 0, parent)
+                if self.node_at(cand) is step:
+                    index = cand
+                    break
+            if index is None:
+                return None
+        return index
+
+    def is_expanded(self, node: Node) -> bool:
+        index = self.index_for(node)
+        return bool(index and self.views[0].isExpanded(index))
+
+    def _expand_with_ancestors(self, node: Node) -> None:
+        n = node
+        while n is not None:
+            index = self.index_for(n)
+            if index is not None:
+                for v in self.views:
+                    v.setExpanded(index, True)
+            n = n.parent
+
+    def selected_nodes(self) -> list[Node]:
+        rows = self.views[0].selectionModel().selectedRows(0)
+        nodes = [self.node_at(i) for i in rows]
+        return [n for n in nodes if n is not None]
+
+    def current_node(self) -> Node | None:
+        return self.node_at(self.views[0].currentIndex())
+
+    def select_node(self, node: Node) -> None:
+        index = self.index_for(node)
+        if index is not None:
+            self.views[0].setCurrentIndex(index)
+
+    # -- user actions -------------------------------------------------------
+
+    def expand_all(self) -> None:
+        for v in self.views:
+            v.expandAll()
+
+    def collapse_all(self) -> None:
+        for v in self.views:
+            v.collapseAll()
+        top = self.model.index(0, 0)
+        for v in self.views:
+            v.setExpanded(top, True)
+
+    def activate_selection(self) -> None:
+        node = self.current_node()
+        if node is None or node.kind != Node.ITEM:
+            return
+        if node.is_dir:
+            index = self.index_for(node)
+            if index is not None:
+                expanded = self.views[0].isExpanded(index)
+                for v in self.views:
+                    v.setExpanded(index, not expanded)
+        else:
+            self.open_node(node)
+
+    def open_node(self, node: Node) -> None:
+        """Ask to compare a file row; panes without the file are empty."""
+        if any(e.exists and not e.is_dir for e in node.entries):
+            self.open_requested.emit([e.path for e in node.entries])
+
+    def sizeHint(self) -> QSize:
+        return QSize(1000, 600)

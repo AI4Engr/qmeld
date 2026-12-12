@@ -1,13 +1,15 @@
-"""Top-level window around a FileDiffView."""
+"""Top-level window: a tab per comparison (files or folders)."""
 from __future__ import annotations
 
 import os
 
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget, QWidget
 
+from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
+from qmeld.fileio import FileInfo, load_file, looks_binary
 
 
 def settings() -> QSettings:
@@ -18,39 +20,130 @@ def settings() -> QSettings:
     )
 
 
+def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
+    """Text and format of a side of a comparison; a missing file is empty."""
+    if path is None or not os.path.exists(path):
+        return "", None
+    return load_file(path)
+
+
 class CompareWindow(QMainWindow):
-    def __init__(self, view: FileDiffView, parent=None):
+    def __init__(self, widget: QWidget | None = None, parent=None):
         super().__init__(parent)
-        self.view = view
-        self.setCentralWidget(view)
-        view.state_changed.connect(self._update_title)
-        self._update_title()
+        self.tabs = QTabWidget(self)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabBarAutoHide(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._on_current_changed)
+        self.setCentralWidget(self.tabs)
         self.resize(1200, 800)
+        #: file tab -> (folder view it was opened from, its paths there)
+        self._origins: dict[FileDiffView, tuple[DirView, list[str]]] = {}
         self._make_menus()
-        view.set_line_numbers(settings().value("view/line_numbers", False, type=bool))
-        self.line_numbers_action.setChecked(view.line_numbers_shown())
+        self.line_numbers = settings().value("view/line_numbers", False, type=bool)
+        self.line_numbers_action.setChecked(self.line_numbers)
+        if widget is not None:
+            self.add_tab(widget)
+
+    # -- tabs ---------------------------------------------------------------
+
+    @property
+    def view(self) -> FileDiffView | None:
+        """The current tab if it is a file comparison."""
+        w = self.tabs.currentWidget()
+        return w if isinstance(w, FileDiffView) else None
+
+    def views(self) -> list[FileDiffView]:
+        return [w for w in self._widgets() if isinstance(w, FileDiffView)]
+
+    def _widgets(self) -> list[QWidget]:
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    def add_tab(self, widget: QWidget) -> int:
+        if isinstance(widget, FileDiffView):
+            widget.set_line_numbers(self.line_numbers)
+            widget.state_changed.connect(self._update_titles)
+            widget.saved.connect(lambda _pane, w=widget: self._file_saved(w))
+        elif isinstance(widget, DirView):
+            widget.open_requested.connect(
+                lambda paths, w=widget: self.open_files(paths, origin=w)
+            )
+        index = self.tabs.addTab(widget, "")
+        self.tabs.setCurrentIndex(index)
+        self._update_titles()
+        self._rebuild_menus()
+        return index
+
+    def open_files(self, paths: list[str | None], origin: DirView | None = None):
+        """Compare files in a new tab, or switch to the tab already showing them."""
+        paths = list(paths)
+        for w in self.views():
+            if w.paths == paths:
+                self.tabs.setCurrentWidget(w)
+                return w
+        try:
+            if any(p and os.path.exists(p) and looks_binary(p) for p in paths):
+                raise ValueError("Binary files cannot be compared as text.")
+            loaded = [load_for_compare(p) for p in paths]
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Cannot compare", str(e))
+            return None
+        view = FileDiffView(
+            [text for text, _info in loaded],
+            paths=paths,
+            infos=[info or FileInfo() for _text, info in loaded],
+        )
+        if origin is not None:
+            self._origins[view] = (origin, paths)
+        self.add_tab(view)
+        return view
+
+    def close_tab(self, index: int) -> bool:
+        widget = self.tabs.widget(index)
+        if isinstance(widget, FileDiffView) and not self._confirm_discard(widget):
+            return False
+        if self.tabs.count() == 1:
+            self.tabs.removeTab(index)
+            self._origins.pop(widget, None)
+            widget.deleteLater()
+            self.close()
+            return True
+        self.tabs.removeTab(index)
+        self._origins.pop(widget, None)
+        widget.deleteLater()
+        return True
+
+    def _file_saved(self, view: FileDiffView) -> None:
+        origin = self._origins.get(view)
+        if origin is not None:
+            origin[0].update_paths(origin[1])
+
+    def _on_current_changed(self, _index: int) -> None:
+        self._rebuild_menus()
+        self._update_titles()
 
     # -- menus --------------------------------------------------------------
 
     def _make_menus(self) -> None:
-        v = self.view
         bar = self.menuBar()
+        self.close_tab_action = QAction("&Close Tab", self)
+        self.close_tab_action.setShortcut(QKeySequence("Ctrl+W"))
+        self.close_tab_action.triggered.connect(
+            lambda: self.close_tab(self.tabs.currentIndex())
+        )
+        self.quit_action = QAction("&Quit", self)
+        self.quit_action.setShortcut(QKeySequence("Ctrl+Q"))
+        self.quit_action.triggered.connect(self.close)
 
-        close = QAction("&Close", self)
-        close.setShortcut(QKeySequence("Ctrl+W"))
-        close.triggered.connect(self.close)
-        quit_ = QAction("&Quit", self)
-        quit_.setShortcut(QKeySequence("Ctrl+Q"))
-        quit_.triggered.connect(self.close)
+        self.file_menu = bar.addMenu("&File")
+        self.edit_menu = bar.addMenu("&Edit")
+        self.changes_menu = bar.addMenu("&Changes")
+        self.view_menu = bar.addMenu("&View")
 
-        file_menu = bar.addMenu("&File")
-        file_menu.addAction(v.action("save"))
-        file_menu.addAction(v.action("save-all"))
-        file_menu.addSeparator()
-        file_menu.addAction(close)
-        file_menu.addAction(quit_)
-
-        edit = bar.addMenu("&Edit")
+        # The generic edit actions act on whichever pane has the focus.
+        self._edit_actions: list[QAction | None] = []
         for text, std, method in (
             ("&Undo", QKeySequence.StandardKey.Undo, "undo"),
             ("&Redo", QKeySequence.StandardKey.Redo, "redo"),
@@ -61,7 +154,7 @@ class CompareWindow(QMainWindow):
             ("Select &All", QKeySequence.StandardKey.SelectAll, "selectAll"),
         ):
             if text is None:
-                edit.addSeparator()
+                self._edit_actions.append(None)
                 continue
             # No shortcut here: the text editors already handle these keys
             # themselves, and a second binding would be ambiguous.
@@ -71,12 +164,40 @@ class CompareWindow(QMainWindow):
             act.triggered.connect(
                 lambda _c=False, m=method: getattr(self._focused_editor(), m)()
             )
-            edit.addAction(act)
-        edit.addSeparator()
-        for name in ("find", "find-next", "find-previous", "go-to-line"):
-            edit.addAction(v.action(name))
+            self._edit_actions.append(act)
 
-        changes = bar.addMenu("&Changes")
+        self.line_numbers_action = QAction("Show &Line Numbers", self)
+        self.line_numbers_action.setCheckable(True)
+        self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
+
+    def _rebuild_menus(self) -> None:
+        w = self.tabs.currentWidget()
+        for menu in (self.file_menu, self.edit_menu, self.changes_menu, self.view_menu):
+            menu.clear()
+        if isinstance(w, FileDiffView):
+            self._file_menus(w)
+        elif isinstance(w, DirView):
+            self._dir_menus(w)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(self.close_tab_action)
+        self.file_menu.addAction(self.quit_action)
+        self.changes_menu.menuAction().setVisible(self.changes_menu.actions() != [])
+        self.edit_menu.menuAction().setVisible(self.edit_menu.actions() != [])
+
+    def _file_menus(self, v: FileDiffView) -> None:
+        self.file_menu.addAction(v.action("save"))
+        self.file_menu.addAction(v.action("save-all"))
+
+        for act in self._edit_actions:
+            if act is None:
+                self.edit_menu.addSeparator()
+            else:
+                self.edit_menu.addAction(act)
+        self.edit_menu.addSeparator()
+        for name in ("find", "find-next", "find-previous", "go-to-line"):
+            self.edit_menu.addAction(v.action(name))
+
+        changes = self.changes_menu
         for name in (
             "previous-change",
             "next-change",
@@ -102,33 +223,55 @@ class CompareWindow(QMainWindow):
         changes.addAction(v.action("pull-all-left"))
         changes.addAction(v.action("pull-all-right"))
 
-        view_menu = bar.addMenu("&View")
-        self.line_numbers_action = QAction("Show &Line Numbers", self)
-        self.line_numbers_action.setCheckable(True)
-        self.line_numbers_action.toggled.connect(self._toggle_line_numbers)
-        view_menu.addAction(self.line_numbers_action)
-        view_menu.addSeparator()
-        view_menu.addAction(v.action("previous-pane"))
-        view_menu.addAction(v.action("next-pane"))
+        self.view_menu.addAction(self.line_numbers_action)
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(v.action("previous-pane"))
+        self.view_menu.addAction(v.action("next-pane"))
+
+    def _dir_menus(self, d: DirView) -> None:
+        self.file_menu.addAction(d.action("compare"))
+        self.file_menu.addAction(d.action("refresh"))
+        self.view_menu.addAction(d.action("expand-all"))
+        self.view_menu.addAction(d.action("collapse-all"))
 
     def _focused_editor(self):
-        return self.view.editors[self.view.focus_pane]
+        v = self.view
+        if v is None:
+            return _NoEditor()
+        return v.editors[v.focus_pane]
 
     def _toggle_line_numbers(self, show: bool) -> None:
-        self.view.set_line_numbers(show)
+        self.line_numbers = show
+        for v in self.views():
+            v.set_line_numbers(show)
         settings().setValue("view/line_numbers", show)
 
-    # -- title and closing --------------------------------------------------
+    # -- titles -------------------------------------------------------------
 
-    def _update_title(self) -> None:
-        names = [os.path.basename(p) if p else "<unnamed>" for p in self.view.paths]
-        mark = "*" if self.view.is_modified() else ""
-        self.setWindowTitle(f"{mark}{' — '.join(names)} — qmeld")
+    @staticmethod
+    def _title_for(widget: QWidget) -> str:
+        if isinstance(widget, FileDiffView):
+            names = [os.path.basename(p) if p else "<unnamed>" for p in widget.paths]
+            mark = "*" if widget.is_modified() else ""
+            return mark + " — ".join(names)
+        if isinstance(widget, DirView):
+            return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
+        return ""
 
-    def closeEvent(self, event) -> None:
-        if not self.view.is_modified():
-            event.accept()
-            return
+    def _update_titles(self) -> None:
+        for i, w in enumerate(self._widgets()):
+            self.tabs.setTabText(i, self._title_for(w))
+        current = self.tabs.currentWidget()
+        title = self._title_for(current) if current is not None else ""
+        self.setWindowTitle(f"{title} — qmeld" if title else "qmeld")
+
+    # -- closing ------------------------------------------------------------
+
+    def _confirm_discard(self, view: FileDiffView) -> bool:
+        """Ask what to do with unsaved changes; False means keep the tab."""
+        if not view.is_modified():
+            return True
+        self.tabs.setCurrentWidget(view)
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Save changes?")
@@ -142,9 +285,21 @@ class CompareWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.StandardButton.Save)
         choice = box.exec()
         if choice == QMessageBox.StandardButton.Cancel:
-            event.ignore()
-        elif choice == QMessageBox.StandardButton.Save and not self.view.save_all():
+            return False
+        if choice == QMessageBox.StandardButton.Save and not view.save_all():
             QMessageBox.warning(self, "Cannot save", "A modified pane has no file.")
-            event.ignore()
-        else:
+            return False
+        return True
+
+    def closeEvent(self, event) -> None:
+        if all(self._confirm_discard(v) for v in self.views()):
             event.accept()
+        else:
+            event.ignore()
+
+
+class _NoEditor:
+    """Stands in for the focused editor when the current tab has none."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None

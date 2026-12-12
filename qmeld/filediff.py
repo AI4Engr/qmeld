@@ -32,6 +32,8 @@ def block_lines(editor: DiffEditor) -> list[str]:
 class FileDiffView(QWidget):
     #: Emitted when any pane's modified flag or path changes.
     state_changed = Signal()
+    #: Emitted with the pane number after that pane was written to disk.
+    saved = Signal(int)
 
     def __init__(
         self,
@@ -546,6 +548,7 @@ class FileDiffView(QWidget):
         ed.document().setModified(False)
         self._update_labels()
         self.state_changed.emit()
+        self.saved.emit(pane)
         return True
 
     def save_all(self) -> bool:

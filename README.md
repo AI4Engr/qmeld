@@ -6,8 +6,10 @@ pinned commit); only the interface is new. GPL-2.0-or-later, like Meld.
 
 Status: two- and three-way file comparison and merge, with character-level
 highlighting inside changed lines, find, go to line and optional line
-numbers. Folder comparison, the version-control view, syntax highlighting,
-smooth (pixel) scrolling and a preferences dialog are not done yet.
+numbers. Two- and three-way folder comparison (with Meld's name filters and
+status filters) opens files in tabs. Copy and delete in folder comparisons, the
+version-control view, syntax highlighting, smooth (pixel) scrolling and a
+preferences dialog are not done yet.
 
 ## Install and run
 
@@ -15,6 +17,8 @@ smooth (pixel) scrolling and a preferences dialog are not done yet.
     qmeld a.txt b.txt                  # two-way
     qmeld local.txt base.txt remote.txt # three-way, middle pane is the result
     qmeld local base remote -o merged   # middle pane saves to `merged`
+    qmeld dirA dirB [dirC]              # folder comparison; Enter opens a file in a tab
+    qmeld dir file                      # compares the file with its namesake in dir
 
 Needs Python 3.10+ and PySide6.
 

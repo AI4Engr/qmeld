@@ -177,6 +177,22 @@ class Node:
                 return e.name
         return self.entries[0].name
 
+    @property
+    def basename(self) -> str:
+        """The file name in the first pane that has it (never a link label)."""
+        for e in self.entries:
+            if e.exists:
+                return os.path.basename(e.path)
+        return os.path.basename(self.entries[0].path)
+
+    def relative_path(self) -> str:
+        """``/``-separated path below the roots, as accepted by ``find``."""
+        parts, node = [], self
+        while node.parent is not None:
+            parts.append(node.basename)
+            node = node.parent
+        return "/".join(reversed(parts))
+
     def depth(self) -> int:
         d, n = 0, self.parent
         while n is not None:
@@ -474,7 +490,7 @@ class DirComparison:
         """The row for a ``/``-separated path relative to the roots."""
         node = self.root
         for part in [p for p in relative.split("/") if p]:
-            node = next((c for c in node.children if c.kind == Node.ITEM and c.name == part), None)
+            node = next((c for c in node.children if c.kind == Node.ITEM and c.basename == part), None)
             if node is None:
                 return None
         return node
