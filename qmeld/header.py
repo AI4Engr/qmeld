@@ -210,10 +210,10 @@ def round_window_corners(window) -> bool:
     """
     if sys.platform != "win32":
         return False
-    import ctypes
-    from ctypes import wintypes
-
     try:
+        import ctypes
+        from ctypes import wintypes
+
         hwnd = wintypes.HWND(int(window.winId()))
         dwm = ctypes.windll.dwmapi
         pref = ctypes.c_int(2)  # DWMWCP_ROUND
@@ -222,7 +222,7 @@ def round_window_corners(window) -> bool:
             return False
         margins = (ctypes.c_int * 4)(0, 0, 1, 0)  # a sliver of "glass" brings the shadow
         dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
-    except (OSError, AttributeError):
+    except (ImportError, OSError, AttributeError):  # decoration only: never stop the app
         return False
     return True
 

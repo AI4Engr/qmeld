@@ -1,0 +1,101 @@
+name: release
+
+# Push a tag such as v0.1.0 to build the packages and publish them:
+#   git tag v0.1.0 && git push origin v0.1.0
+# The GitHub release (wheel, source archive, Windows portable zip) needs nothing
+# more. Publishing to PyPI needs the one-time "trusted publisher" setup described
+# in the README; until then that job fails and the rest is unaffected.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dist:
+    name: wheel and source archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+
+  portable-windows:
+    name: Windows portable build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . pyinstaller
+      - name: Build
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --windowed --name qmeld \
+            --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets \
+            --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtPdf --exclude-module PySide6.QtMultimedia \
+            --exclude-module tkinter \
+            maint/launcher.py
+      - name: Smoke test (write an HTML report with the packaged program)
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          printf 'a\nb\n' > a.txt
+          printf 'a\nB\n' > b.txt
+          ./dist/qmeld/qmeld.exe a.txt b.txt --html out.html
+          test -s out.html
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/qmeld -DestinationPath qmeld-windows-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-windows
+          path: qmeld-windows-portable.zip
+
+  github-release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [dist, portable-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --title "qmeld ${GITHUB_REF_NAME#v}" --generate-notes
+
+  pypi:
+    name: PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [dist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

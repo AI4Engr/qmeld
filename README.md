@@ -126,8 +126,9 @@ change summary in the toolbar.*
 ## Installation
 
 Requires Python 3.10 or later; PySide6 and Pygments are installed as
-dependencies. qmeld is not published on PyPI and there is no installer or
-portable package: install it from a checkout of the repository.
+dependencies. Until the first release is published, install it from a checkout of
+the repository. A tagged release (see `maint/RELEASING.md`) builds the PyPI
+package (`pip install qmeld`) and a Windows portable zip that needs no Python.
 
     pip install .
 
