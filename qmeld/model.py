@@ -101,13 +101,19 @@ def compute_differ(
 
 class ComparisonModel:
     def __init__(
-        self, texts: list[str], auto_merge: bool = False, options: CompareOptions | None = None
+        self,
+        texts: list[str] | None = None,
+        auto_merge: bool = False,
+        options: CompareOptions | None = None,
+        lines: list[list[str]] | None = None,
     ):
-        assert 2 <= len(texts) <= 3
+        """``lines`` (already split, see ``split_lines``) can be given instead of ``texts``."""
+        assert lines is not None or texts is not None
+        assert 2 <= len(texts if lines is None else lines) <= 3
         self.auto_merge = auto_merge
         self.options = options or CompareOptions()
         #: The lines as they are in the editors; ``keys`` are what gets compared.
-        self.lines: list[list[str]] = [split_lines(t) for t in texts]
+        self.lines: list[list[str]] = lines if lines is not None else [split_lines(t) for t in texts]
         self.keys: list[list[str]] = self._make_keys()
         self.differ: Differ = compute_differ(
             self.keys, auto_merge, self.options.ignore_blank_lines

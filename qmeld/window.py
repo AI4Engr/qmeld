@@ -5,12 +5,12 @@ import os
 import sys
 from functools import partial
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
-from qmeld import chrome
+from qmeld import bigopen, chrome
 from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
@@ -20,15 +20,8 @@ from qmeld.prefsdialog import PreferencesDialog
 from qmeld.startpage import StartPage, remember
 from qmeld.vcview import VcView
 from qmeld.vctree import DiffPlan
-from qmeld.fileio import FileInfo, load_file, looks_binary
+from qmeld.fileio import FileInfo, load_file, load_for_compare, looks_binary
 from qmeld.prefs import apply_color_scheme, apply_ui_font, load_editor_prefs, load_scan_options, settings
-
-
-def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
-    """Text and format of a side of a comparison; a missing file is empty."""
-    if path is None or not os.path.exists(path):
-        return "", None
-    return load_file(path)
 
 
 def use_custom_header() -> bool:
@@ -39,6 +32,9 @@ def use_custom_header() -> bool:
 
 
 class CompareWindow(QMainWindow):
+    #: A comparison opened in the background is ready (the view).
+    big_load_finished = Signal(object)
+
     def __init__(self, widget: QWidget | None = None, parent=None, custom_header: bool | None = None):
         super().__init__(parent)
         if custom_header is None:
@@ -116,6 +112,8 @@ class CompareWindow(QMainWindow):
             )
         elif isinstance(widget, VcView):
             widget.open_requested.connect(lambda path, w=widget: self.open_vc_file(path, w))
+        elif isinstance(widget, bigopen.LoadingView):
+            pass
         elif isinstance(widget, PatchView):
             widget.preview_requested.connect(lambda a, fp, w=widget: self.preview_patch(w, a, fp))
         elif isinstance(widget, StartPage):
@@ -517,6 +515,12 @@ class CompareWindow(QMainWindow):
             if w.paths == paths:
                 self.tabs.setCurrentWidget(w)
                 return w
+        for w in self._widgets():
+            if isinstance(w, bigopen.LoadingView) and w.paths == paths:
+                self.tabs.setCurrentWidget(w)
+                return w
+        if len(paths) in (2, 3) and bigopen.is_big(paths):
+            return self._open_big(paths, origin)
         try:
             if any(p and os.path.exists(p) and looks_binary(p) for p in paths):
                 raise ValueError("Binary files cannot be compared as text.")
@@ -533,6 +537,69 @@ class CompareWindow(QMainWindow):
             self._origins[view] = (origin, paths)
         self.add_tab(view)
         return view
+
+    def _open_big(self, paths: list[str | None], origin: DirView | None):
+        """Large files: read, compare and fill the panes in the background, with a
+        progress page in the tab meanwhile (see ``bigopen``)."""
+        need, free = bigopen.estimated_memory(paths), bigopen.available_memory()
+        if free is not None and need > free:
+            box = QMessageBox(
+                QMessageBox.Icon.Warning, "Large files",
+                f"Comparing these files needs about {need / 2**30:.1f} GB of memory and "
+                f"{free / 2**30:.1f} GB is free.", parent=self,
+            )
+            box.setInformativeText("The computer may become very slow or the program may be stopped.")
+            go = box.addButton("&Open Anyway", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not go:
+                return None
+        page = bigopen.LoadingView(paths)
+        page.paths = list(paths)
+        load = bigopen.BigLoad(paths, self.compare_options, parent=page)
+        load.progress.connect(page.show_progress)
+
+        def finished(parts: dict) -> None:
+            index = self.tabs.indexOf(page)
+            if index < 0:
+                return
+            previous = self.tabs.currentWidget()
+            view = FileDiffView(
+                [], paths=paths, infos=parts["infos"], model=parts["model"], documents=parts["documents"]
+            )
+            if origin is not None:
+                self._origins[view] = (origin, list(paths))
+            self.tabs.removeTab(index)
+            page.deleteLater()
+            new = self.add_tab(view)
+            self.tabs.tabBar().moveTab(new, index)
+            if previous is not page and previous is not None:  # the user went elsewhere meanwhile
+                self.tabs.setCurrentWidget(previous)
+            self.big_load_finished.emit(view)
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(self, "Cannot compare", message)
+            self._close_loading(page)
+
+        def cancelled() -> None:
+            load.cancel()
+            self._close_loading(page)
+
+        load.done.connect(finished)
+        load.failed.connect(failed)
+        page.cancel_requested.connect(cancelled)
+        self.add_tab(page)
+        load.start()
+        return page
+
+    def _close_loading(self, page) -> None:
+        index = self.tabs.indexOf(page)
+        if index >= 0:
+            self.tabs.removeTab(index)
+            page.deleteLater()
+            if self.tabs.count() == 0:
+                self.close()
 
     def open_vc_file(self, path: str, origin: VcView):
         """Compare a file with the repository (or resolve its conflict) in a tab."""
@@ -606,6 +673,9 @@ class CompareWindow(QMainWindow):
 
     def close_tab(self, index: int) -> bool:
         widget = self.tabs.widget(index)
+        if isinstance(widget, bigopen.LoadingView):
+            widget.cancel_requested.emit()  # stops the load and removes the tab
+            return True
         if isinstance(widget, FileDiffView):
             if not self._confirm_discard(widget) or not self._confirm_unresolved(widget):
                 return False
@@ -1178,6 +1248,8 @@ class CompareWindow(QMainWindow):
             return os.path.basename(os.path.abspath(widget.vc.location)) + f" ({widget.vc.NAME})"
         if isinstance(widget, DirView):
             return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
+        if isinstance(widget, bigopen.LoadingView):
+            return widget.title
         if isinstance(widget, PatchView):
             return widget.title
         if isinstance(widget, StartPage):

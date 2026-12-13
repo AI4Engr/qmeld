@@ -242,3 +242,10 @@ def save_file(path: str, text: str, info: FileInfo) -> None:
     with open(path, "wb") as f:
         f.write(data)
     info.mtime_ns = os.stat(path).st_mtime_ns
+
+
+def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
+    """Text and format of a side of a comparison; a missing file is empty."""
+    if path is None or not os.path.exists(path):
+        return "", None
+    return load_file(path)

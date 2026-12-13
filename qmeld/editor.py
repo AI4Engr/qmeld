@@ -122,6 +122,11 @@ class DiffEditor(QPlainTextEdit):
         self._ready = True
         self._apply_margins()
 
+    def refresh_for_document(self) -> None:
+        """After ``setDocument``: what depends on the number of lines."""
+        self._update_number_width()
+        self.update()
+
     def changeEvent(self, event):
         super().changeEvent(event)
         if self._ready and event.type() == event.Type.FontChange:

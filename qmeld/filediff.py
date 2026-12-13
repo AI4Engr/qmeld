@@ -49,19 +49,23 @@ class FileDiffView(QWidget):
         auto_merge: bool = False,
         parent=None,
         options: CompareOptions | None = None,
+        model: ComparisonModel | None = None,
+        documents: list | None = None,
     ):
+        """``model`` and ``documents`` (filled ``QTextDocument``s) come from ``bigopen``,
+        which prepares them off the GUI thread; ``texts`` is then not used."""
         super().__init__(parent)
-        n = len(texts)
-        self.model = ComparisonModel(texts, auto_merge=auto_merge, options=options)
-        if auto_merge and n == 3:
+        n = len(texts) if model is None else model.num_panes
+        self.model = model or ComparisonModel(texts, auto_merge=auto_merge, options=options)
+        if auto_merge and n == 3 and model is None:
             self.model.auto_merge_middle()
             texts = self.model.texts
         self.paths: list[str | None] = list(paths) if paths else [None] * n
         self.infos = list(infos) if infos else [FileInfo() for _ in range(n)]
-        self.editors = [DiffEditor(self) for _ in texts]
-        self.headers = [PaneHeader(self) for _ in texts]
+        self.editors = [DiffEditor(self) for _ in range(n)]
+        self.headers = [PaneHeader(self) for _ in range(n)]
         self.labels = [h.label for h in self.headers]
-        self.statuses = [PaneStatus(self) for _ in texts]
+        self.statuses = [PaneStatus(self) for _ in range(n)]
         self.focus_pane = 0
         #: Pane captions and tab title to show instead of the file names.
         self.label_overrides: list[str | None] = [None] * n
@@ -101,8 +105,13 @@ class FileDiffView(QWidget):
         layout.setSpacing(0)
         layout.setRowStretch(1, 1)
         col = 0
-        for i, (ed, text) in enumerate(zip(self.editors, texts)):
-            ed.setPlainText(text)
+        for i, (ed, text) in enumerate(zip(self.editors, texts if documents is None else [None] * n)):
+            if documents is not None:
+                documents[i].setDefaultFont(ed.font())
+                ed.setDocument(documents[i])
+                ed.refresh_for_document()
+            else:
+                ed.setPlainText(text)
             if ed.document().blockCount() != len(self.model.lines[i]):
                 self._resync_pane(i)
             ed.document().setModified(False)

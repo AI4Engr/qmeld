@@ -58,6 +58,13 @@ change summary in the toolbar.*
 - File > Save as Patch writes the comparison of two files, or of two folders, as a
   unified (or context) diff from the left side to the right (edits included; binary
   files are named and left out). `git apply` and `patch` take it
+- Large files (together over 32 MB) open in the background: the tab shows what is
+  being read, filled and compared, with a Cancel button, and the window stays
+  usable meanwhile. Before it starts qmeld compares the memory the files will need
+  (about 15 times their size) with what is free and asks if it will not fit. Measured
+  with two 500 MB files of 10 million lines: ready after about 90 s using 13 GB,
+  with one pause of about 13 s at the end; scrolling and jumping between changes
+  are instant afterwards
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured
