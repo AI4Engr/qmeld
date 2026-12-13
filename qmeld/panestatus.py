@@ -3,8 +3,10 @@ name caption above it."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QPainter, QPalette
+from PySide6.QtGui import QAction, QColor, QPainter, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QStyle, QToolButton, QWidget
+
+from qmeld import chrome, icons
 
 #: Python codec name -> what to call it. Unknown ones are shown upper-cased.
 ENCODING_NAMES = {
@@ -61,7 +63,7 @@ class ElidedLabel(QLabel):
         rect = self.contentsRect()
         text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width())
         painter.setPen(self.palette().windowText().color())
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+        painter.drawText(rect, int(self.alignment()), text)  # (left and centred by the label's own setting)
         painter.end()
 
 
@@ -170,44 +172,63 @@ class PaneHeader(QWidget):
 
     save_clicked = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, save: bool = True, folder: bool = False):
+        """``save=False``: no save button (folder views). ``folder=True``: a folder
+        icon in front of the path."""
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
         style = self.style()
         self.save_button = QToolButton(self)
-        self.save_button.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
         self.save_button.setToolTip("Save")
+        self.save_button.setFixedSize(36, chrome.BUTTON_HEIGHT)
         self.box = QFrame(self)
         self.box.setObjectName("path-box")
+        self.box.setFixedHeight(chrome.BUTTON_HEIGHT)
         inner = QHBoxLayout(self.box)
-        inner.setContentsMargins(8, 3, 8, 3)
+        inner.setContentsMargins(10, 0, 10, 0)
         #: Local / Result / Remote and "read only"; hidden when there is nothing to say.
         self.role = QLabel(self.box)
         self.role.setObjectName("role")
         self.role.hide()
         inner.addWidget(self.role)
+        self.icon = QLabel(self.box)
+        self.icon.setPixmap(style.standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon).pixmap(16, 16))
+        self.icon.setVisible(folder)
+        inner.addWidget(self.icon)
         self.label = ElidedLabel(self.box)
         inner.addWidget(self.label, 1)
         layout.addWidget(self.save_button)
         layout.addWidget(self.box, 1)
         self.save_button.clicked.connect(self.save_clicked)
-        policy = self.save_button.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)  # the path box must not jump
-        self.save_button.setSizePolicy(policy)
+        if save:
+            policy = self.save_button.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)  # the path box must not jump
+            self.save_button.setSizePolicy(policy)
+        else:
+            self.save_button.hide()
+        self._restyle()
+
+    def _restyle(self) -> None:
+        """Meld's file chooser: the path in a button-like box, the save button beside it."""
+        c = chrome.colors(self.palette())
+        self.save_button.setIcon(icons.icon("save", QColor(c["fg"])))
         self.setStyleSheet(
-            """
-            QToolButton, #path-box {
-                border: 1px solid palette(mid); border-radius: 6px; background: palette(button);
-            }
-            QToolButton { padding: 3px 6px; border-color: transparent; background: transparent; }
-            QToolButton:hover { background: palette(midlight); border-color: palette(mid); }
-            QToolButton:pressed { background: palette(mid); }
-            #path-box[accent="true"] { border: 1px solid palette(highlight); }
-            #role { font-weight: bold; color: palette(highlight); padding-right: 6px; }
+            chrome.button_rules(c, "QToolButton")
+            + chrome.button_rules(c, "#path-box")
+            + f"""
+            QToolButton {{ padding: 0px; }}
+            #path-box[accent="true"] {{ border: 1px solid palette(highlight); }}
+            #role {{ font-weight: bold; color: palette(highlight); padding-right: 6px; }}
+            QLabel {{ background: transparent; color: {c['fg']}; }}
             """
         )
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == event.Type.PaletteChange:
+            self._restyle()
 
     def set_role(self, text: str, accent: bool = False) -> None:
         """The pane's part in a merge ("Local", "Result", "Remote")."""

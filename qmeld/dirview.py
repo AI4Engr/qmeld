@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from qmeld import theme
+from qmeld.chrome import style_header
+from qmeld.panestatus import PaneHeader
 from qmeld._vendor.meld import misc
 from qmeld.prefs import load_scan_options, save_scan_options
 from qmeld.dirtree import STATUS_FILTER_STATES, DirComparison, Node, ScanOptions, State
@@ -102,7 +104,7 @@ class DirView(QWidget):
 
         self.model = QStandardItemModel(self)
         self.model.setHorizontalHeaderLabels(list(COLUMNS) * self.num_panes)
-        self._labels = [QLabel(r, self) for r in self.roots]
+        self._labels = [PaneHeader(self, save=False, folder=True) for _ in self.roots]
         self.views: list[QTreeView] = []
         for i in range(self.num_panes):
             self.views.append(self._make_view(i))
@@ -116,8 +118,8 @@ class DirView(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(2)
         for i in range(self.num_panes):
+            self._labels[i].label.setText(self.roots[i])
             self._labels[i].setToolTip(self.roots[i])
-            self._labels[i].setContentsMargins(4, 2, 4, 2)
             grid.addWidget(self._labels[i], 0, i)
             grid.addWidget(self.views[i], 1, i)
             grid.setColumnStretch(i, 1)
@@ -168,6 +170,7 @@ class DirView(QWidget):
             view.setColumnHidden(col, not base <= col < base + 3)
         view.setTreePosition(base)
         header = view.header()
+        style_header(header)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(base, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(base + 1, QHeaderView.ResizeMode.ResizeToContents)

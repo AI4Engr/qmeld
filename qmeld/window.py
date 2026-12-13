@@ -6,10 +6,11 @@ import sys
 from functools import partial
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox, QStyle, QTabWidget, QToolBar, QToolButton, QWidget
 
 from qmeld import icons
+from qmeld import chrome
 from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corners
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
@@ -566,8 +567,6 @@ class CompareWindow(QMainWindow):
         self.export_html_action = QAction("&Export as HTML…", self)
         self.export_html_action.triggered.connect(lambda: self.export_html())
         self.open_folders_action.triggered.connect(self.ask_folders)
-        self.export_html_action = QAction("&Export as HTML…", self)
-        self.export_html_action.triggered.connect(lambda: self.export_html())
         self.new_comparison_action = QAction("&New Comparison", self)
         self.new_comparison_action.setShortcut(QKeySequence.StandardKey.New)
         self.new_comparison_action.triggered.connect(self.show_start_page)
@@ -717,21 +716,11 @@ class CompareWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.toolbar.setFloatable(False)
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.toolbar.setIconSize(QSize(18, 18))
+        self.toolbar.setIconSize(QSize(16, 16) if self.custom_header else QSize(20, 20))
         #: "Change 2 of 8 · 1 conflict"; rebuilt with the toolbar (clear() deletes it).
         self.progress: QLabel | None = None
         self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         if self.custom_header:
-            self.toolbar.setStyleSheet(
-                """
-                QToolBar { border: 0; background: transparent; spacing: 4px; }
-                QToolBar::separator { width: 8px; background: transparent; }
-                QToolButton { border: 1px solid transparent; border-radius: 6px;
-                              background: transparent; padding: 5px 7px; }
-                QToolButton:hover { background: palette(midlight); border-color: palette(mid); }
-                QToolButton:pressed { background: palette(mid); }
-                """
-            )
             self.setContentsMargins(1, 1, 1, 1)  # room for the outline (paintEvent)
             self.header = HeaderBar(
                 self, self.toolbar,
@@ -785,10 +774,11 @@ class CompareWindow(QMainWindow):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        if self.header is not None and event.type() in (
-            QEvent.Type.WindowStateChange, QEvent.Type.PaletteChange,
-        ):
-            self.header.refresh_icons()
+        if self.header is not None:
+            if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ActivationChange):
+                self.header.restyle()
+            elif event.type() == QEvent.Type.WindowStateChange:
+                self.header.refresh_icons()
 
     def _toggle_toolbar(self, show: bool) -> None:
         settings().setValue("view/toolbar", show)
@@ -811,14 +801,33 @@ class CompareWindow(QMainWindow):
         else:
             return
         style = self.style()
+        group: list[QToolButton] = []
+
+        def close_group() -> None:
+            """Tell the buttons of a finished group where they sit in it."""
+            for i, b in enumerate(group):
+                b.setProperty(
+                    "group",
+                    "single" if len(group) == 1 else "first" if i == 0 else "last" if i == len(group) - 1 else "middle",
+                )
+                if self.custom_header:  # Meld's sizes; the group shares the borders between buttons
+                    b.setFixedHeight(chrome.BUTTON_HEIGHT)
+                    if b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly:
+                        b.setFixedWidth(36 if i == 0 else 35)
+                b.style().unpolish(b)
+                b.style().polish(b)
+            group.clear()
+
         for name in names:
             if name is None:
+                close_group()
                 self.toolbar.addSeparator()
                 continue
             act = lookup(name)
             if act is None:
                 continue
-            drawn = icons.icon(name, self.palette().windowText().color())
+            ink = QColor(chrome.colors(self.palette())["fg"]) if self.custom_header else self.palette().windowText().color()
+            drawn = icons.icon(name, ink, self.toolbar.iconSize().width())
             if drawn is not None:  # redrawn each time: the colour follows the scheme
                 act.setIcon(drawn)
                 act.setIconVisibleInMenu(False)
@@ -828,6 +837,7 @@ class CompareWindow(QMainWindow):
             self.toolbar.addAction(act)
             button = self.toolbar.widgetForAction(act)
             if isinstance(button, QToolButton):
+                group.append(button)
                 # Icon alone where there is one (the tooltip says what it is),
                 # a short word where there is not.
                 has_icon = not act.icon().isNull()
@@ -837,6 +847,7 @@ class CompareWindow(QMainWindow):
                 tip = act.text().replace("&", "")
                 keys = act.shortcut().toString() or act.toolTip() if name in ("undo", "redo") else act.shortcut().toString()
                 button.setToolTip(f"{tip} ({keys})" if keys else tip)
+        close_group()
         if isinstance(w, FileDiffView):
             self.toolbar.addSeparator()
             self.progress = QLabel()

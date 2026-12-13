@@ -8,38 +8,54 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QWidget
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QMenu, QToolButton, QWidget
+
+from qmeld import chrome
+from qmeld.panestatus import ElidedLabel
 
 EDGE = 5  # px of the window border that resizes
 
 
 def _glyph(kind: str, color: QColor, size: int = 16) -> QIcon:
-    pm = QPixmap(size * 2, size * 2)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    s = size * 2
-    a, b = s * 0.3, s * 0.7
-    if kind == "minimize":
-        p.drawLine(QPointF(a, s * 0.5), QPointF(b, s * 0.5))
-    elif kind == "maximize":
-        p.drawRect(QRectF(a, a, b - a, b - a))
-    elif kind == "restore":
-        d = s * 0.1
-        p.drawRect(QRectF(a, a + d, b - a - d, b - a - d))
-        p.drawPolyline([QPointF(a + d, a + d), QPointF(a + d, a), QPointF(b, a), QPointF(b, b - d), QPointF(b - d, b - d)])
-    elif kind == "close":
-        p.drawLine(QPointF(a, a), QPointF(b, b))
-        p.drawLine(QPointF(a, b), QPointF(b, a))
-    elif kind == "menu":
-        for y in (0.32, 0.5, 0.68):
-            p.drawLine(QPointF(a - 1, s * y), QPointF(b + 1, s * y))
-    p.end()
-    pm.setDevicePixelRatio(2.0)
-    return QIcon(pm)
+    """Adwaita's window and menu glyphs: an 8px box with 2px strokes (three
+    14x2 bars for the menu), drawn for each scale so they stay sharp."""
+    icon = QIcon()
+    for dpr in (1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0):
+        n = round(size * dpr)
+        pm = QPixmap(n, n)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(n / size, n / size)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        if kind == "minimize":
+            p.drawRect(QRectF(4, 10, 8, 2))
+        elif kind == "maximize":
+            ring = QPainterPath()
+            ring.addRect(QRectF(4, 4, 8, 8))
+            ring.addRect(QRectF(6, 6, 4, 4))
+            p.drawPath(ring)
+        elif kind == "restore":
+            p.drawRect(QRectF(6, 3, 7, 1.5))
+            p.drawRect(QRectF(11.5, 3, 1.5, 7))
+            ring = QPainterPath()
+            ring.addRect(QRectF(3, 6, 7, 7))
+            ring.addRect(QRectF(4.5, 7.5, 4, 4))
+            p.drawPath(ring)
+        elif kind == "close":
+            p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            p.drawLine(QPointF(4.4, 4.4), QPointF(11.6, 11.6))
+            p.drawLine(QPointF(4.4, 11.6), QPointF(11.6, 4.4))
+        elif kind == "menu":
+            for y in (2, 7, 12):
+                p.drawRect(QRectF(1, y, 14, 2))
+        p.end()
+        pm.setDevicePixelRatio(dpr)
+        icon.addPixmap(pm)
+    return icon
 
 
 class HeaderBar(QWidget):
@@ -51,17 +67,17 @@ class HeaderBar(QWidget):
         self.toolbar = toolbar
         self.setObjectName("header-bar")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 3, 0, 3)
-        layout.setSpacing(4)
         layout.addWidget(toolbar)
-        self.title = QLabel(self)
+        layout.addStretch(1)
+        # The title is centred on the whole bar (not on what is left between the
+        # toolbar and the buttons), so it is placed by hand: see ``_place_title``.
+        self.title = ElidedLabel(self)
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         font = self.title.font()
         font.setBold(True)
         self.title.setFont(font)
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.title.setMinimumWidth(0)
-        layout.addWidget(self.title, 1)
+        toolbar.installEventFilter(self)  # its width changes with the tab
 
         self.menu = QMenu(self)
         for m in menus:
@@ -71,7 +87,7 @@ class HeaderBar(QWidget):
         self.menu_button.setMenu(self.menu)
         self.menu_button.setToolTip("Menu")
         layout.addWidget(self.menu_button)
-        layout.addSpacing(6)
+        layout.addSpacing(8)
         self.min_button = self._button("minimize", window=True)
         self.max_button = self._button("maximize", window=True)
         self.close_button = self._button("close", window=True)
@@ -80,20 +96,36 @@ class HeaderBar(QWidget):
         self.close_button.clicked.connect(window.close)
         for b in (self.min_button, self.max_button, self.close_button):
             layout.addWidget(b)
-        self.close_button.setStyleSheet(
-            "QToolButton:hover { background: #e81123; border-radius: 0; }"
+        # Meld's measures: a 47px bar (1px shine, 5px, 34px buttons, 6px, 1px
+        # line), 6px at both ends and between buttons.
+        layout.setSpacing(6)
+        layout.setContentsMargins(6, 6, 6, 7)
+        self.setFixedHeight(47)
+        self.restyle()
+
+    def colors(self) -> dict[str, str]:
+        return chrome.colors(self.palette(), self.win.isActiveWindow() or not self.win.isVisible())
+
+    def restyle(self) -> None:
+        """Colours for the scheme and for whether the window is active."""
+        c = self.colors()
+        self.toolbar.setStyleSheet(chrome.toolbar_style(c))
+        self.menu_button.setStyleSheet(
+            chrome.button_rules(c) + "QToolButton { padding: 0px; } QToolButton::menu-indicator { image: none; }"
         )
-        self.menu_button.setStyleSheet("QToolButton::menu-indicator { image: none; }")
-        self.setAutoFillBackground(True)
+        for b in (self.min_button, self.max_button, self.close_button):
+            b.setStyleSheet(chrome.title_button_style(c))
+        self.title.setStyleSheet(f"color: {c['fg']};")
         self.refresh_icons()
+        self.update()
 
     def _button(self, kind: str, window: bool = False) -> QToolButton:
         b = QToolButton(self)
         b.setAutoRaise(True)
         b.setProperty("glyph", kind)
         b.setIconSize(QSize(16, 16))
+        b.setFixedSize(34 if window else 36, chrome.BUTTON_HEIGHT)
         if window:
-            b.setFixedSize(46, 32)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         else:
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -101,7 +133,7 @@ class HeaderBar(QWidget):
 
     def refresh_icons(self) -> None:
         """Redraw the glyphs in the current text colour (scheme changes)."""
-        color = self.palette().windowText().color()
+        color = QColor(chrome.colors(self.palette())["fg"])
         maxed = self.win.isMaximized()
         self.menu_button.setIcon(_glyph("menu", color))
         self.min_button.setIcon(_glyph("minimize", color))
@@ -111,6 +143,24 @@ class HeaderBar(QWidget):
 
     def set_title(self, text: str) -> None:
         self.title.setText(text)
+        self._place_title()
+
+    def _place_title(self) -> None:
+        """Centre the title on the bar, as wide as fits between the toolbar and the
+        menu button, with the same room kept free on both sides."""
+        left = self.toolbar.geometry().right() + 12 if self.toolbar.isVisible() else 0
+        right_start = self.menu_button.geometry().left() - 12
+        width = max(0, self.width() - 2 * max(left, self.width() - right_start))
+        self.title.setGeometry((self.width() - width) // 2, 0, width, self.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_title()
+
+    def eventFilter(self, obj, event):
+        if obj is self.toolbar and event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+            self._place_title()
+        return super().eventFilter(obj, event)
 
     def toggle_maximized(self) -> None:
         if self.win.isMaximized():
@@ -136,13 +186,19 @@ class HeaderBar(QWidget):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == event.Type.PaletteChange:
-            self.refresh_icons()
+            self.restyle()
 
     def paintEvent(self, event):
-        super().paintEvent(event)
+        c = self.colors()
+        h = self.height()
         p = QPainter(self)
-        p.setPen(self.palette().mid().color())
-        p.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
+        grad = QLinearGradient(0, 0, 0, h)
+        grad.setColorAt(0, QColor(c["bar_top"]))
+        grad.setColorAt(1 - 4 / h, QColor(c["bar_bottom"]))
+        grad.setColorAt(1, QColor(c["bar_foot"]))
+        p.fillRect(self.rect(), grad)
+        p.fillRect(0, 0, self.width(), 1, QColor(c["bar_shine"]))
+        p.fillRect(0, h - 1, self.width(), 1, QColor(c["bar_line"]))
         p.end()
 
 

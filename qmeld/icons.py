@@ -108,7 +108,57 @@ def _new_repository(p: QPainter, color: QColor) -> None:
     _plus_badge(p)
 
 
+def _chevron(*points: tuple[float, float]):
+    def draw(p: QPainter, color: QColor) -> None:
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for pt in points[1:]:
+            path.lineTo(*pt)
+        p.drawPath(path)
+    return draw
+
+
+def _refresh(p: QPainter, color: QColor) -> None:
+    box = QRectF(6, 6, 20, 20)
+    arc = QPainterPath()
+    arc.arcMoveTo(box, 70)
+    arc.arcTo(box, 70, 290)
+    p.drawPath(arc)
+    head = QPainterPath()  # at the open end, pointing along the arc
+    head.moveTo(14, 2.5)
+    head.lineTo(22, 6.5)
+    head.lineTo(15, 12)
+    head.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    p.drawPath(head)
+
+
+def _delete(p: QPainter, color: QColor) -> None:
+    p.drawLine(QPointF(6, 8.5), QPointF(26, 8.5))
+    p.drawPolyline([QPointF(12.5, 8.5), QPointF(12.5, 4.5), QPointF(19.5, 4.5), QPointF(19.5, 8.5)])
+    p.drawPolyline([QPointF(9, 8.5), QPointF(10.5, 27.5), QPointF(21.5, 27.5), QPointF(23, 8.5)])
+    p.drawLine(QPointF(14, 13), QPointF(14, 23))
+    p.drawLine(QPointF(18, 13), QPointF(18, 23))
+
+
+def _save(p: QPainter, color: QColor) -> None:
+    p.drawLine(QPointF(16, 4), QPointF(16, 19))
+    p.drawPolyline([QPointF(9.5, 13), QPointF(16, 19.5), QPointF(22.5, 13)])
+    p.drawPolyline([QPointF(5, 20), QPointF(5, 27), QPointF(27, 27), QPointF(27, 20)])
+
+
 DRAWERS = {
+    # Adwaita's symbolic icons, as Meld shows them
+    "save": _save,
+    "previous-change": _chevron((7, 20.5), (16, 11.5), (25, 20.5)),
+    "next-change": _chevron((7, 11.5), (16, 20.5), (25, 11.5)),
+    "push-left": _chevron((20.5, 7), (11.5, 16), (20.5, 25)),
+    "push-right": _chevron((11.5, 7), (20.5, 16), (11.5, 25)),
+    "copy-left": _chevron((20.5, 7), (11.5, 16), (20.5, 25)),
+    "copy-right": _chevron((11.5, 7), (20.5, 16), (11.5, 25)),
+    "refresh": _refresh,
+    "delete": _delete,
     "undo": _undo,
     "redo": _redo,
     "find": _find,
@@ -118,9 +168,20 @@ DRAWERS = {
 }
 
 
-def icon(name: str, color: QColor) -> QIcon | None:
+TOOL_WIDTH = 4.0  # 2px at 16px: Adwaita's stroke
+
+
+def icon(name: str, color: QColor, size: int = 16) -> QIcon | None:
+    """A toolbar icon, drawn for each screen scale so the lines stay sharp."""
     draw = DRAWERS.get(name)
-    return QIcon(_pixmap(draw, color)) if draw else None
+    if draw is None:
+        return None
+    result = QIcon()
+    for dpr in (1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0):
+        pm = _pixmap(draw, color, round(size * dpr), width=TOOL_WIDTH)
+        pm.setDevicePixelRatio(dpr)
+        result.addPixmap(pm)
+    return result
 
 
 def large_icon(name: str, color: QColor, size: int = 48, dpr: float = 2.0) -> QIcon:

@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 )
 
 from qmeld import theme
+from qmeld.chrome import style_header
+from qmeld.panestatus import PaneHeader
 from qmeld._vendor.meld.vc import _vc
 from qmeld.dirtree import Node, State
 from qmeld.prefs import settings
@@ -116,13 +118,15 @@ class VcView(QWidget):
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setUniformRowHeights(True)
         header = self.tree.header()
+        style_header(header)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.activated.connect(lambda _i: self.compare_selection())
-        self.location_label = QLabel(f"{vc.NAME}: {os.path.abspath(vc.location)}", self)
-        self.location_label.setContentsMargins(4, 2, 4, 2)
+        self.location_label = PaneHeader(self, save=False, folder=True)
+        self.location_label.label.setText(f"{vc.NAME}: {os.path.abspath(vc.location)}")
+        self.location_label.setToolTip(os.path.abspath(vc.location))
         self.status = QLabel("", self)
         self.console = QPlainTextEdit(self)
         self.console.setReadOnly(True)

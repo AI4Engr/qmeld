@@ -75,3 +75,29 @@ def test_rounding_the_corners_never_raises(qtbot):
     w = make(qtbot, custom_header=True)
     w.show()
     assert round_window_corners(w) in (True, False)
+
+
+def test_toolbar_groups_and_meld_sizes(qtbot):
+    """Each button knows its place in its group (the style sheet joins them on
+    it); ``pos`` would clash with QWidget's own property and never be set."""
+    from PySide6.QtWidgets import QToolButton
+
+    w = make(qtbot, custom_header=True)
+    w.show()
+    buttons = [b for b in w.toolbar.findChildren(QToolButton) if b.isVisible()]
+    groups = [b.property("group") for b in buttons]
+    assert groups[:3] == ["first", "middle", "last"]  # save, undo, redo
+    assert set(groups) <= {"single", "first", "middle", "last"}
+    assert all(b.height() == 34 for b in buttons)
+    assert w.header.height() == 47
+
+
+def test_header_colours_follow_activation(qtbot):
+    from qmeld import chrome
+
+    w = make(qtbot, custom_header=True)
+    w.show()
+    active = chrome.colors(w.header.palette(), True)
+    backdrop = chrome.colors(w.header.palette(), False)
+    assert active["bar_top"] != backdrop["bar_top"]
+    assert active["border"] in w.toolbar.styleSheet() or backdrop["border"] in w.toolbar.styleSheet()
