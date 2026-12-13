@@ -298,30 +298,37 @@ remembered, in `qmeld/qmeld.ini` under the user's configuration directory
 ## Performance
 
 Opening the same two files, a change every 75 lines (and, for the last rows, every
-3,000 lines), measured twice each; the runs agreed within a few percent. "Done" is
-when the process had been idle for 1.5 s.
+3,000 lines), measured two or three times each; the runs agreed within a few percent.
+"Done" is when the process had been idle for 1.5 s. It was measured with
+`maint/bench_vs_meld_linux.py`.
 
-Measured on Linux (Ubuntu 22.04 in WSL2, a virtual X display), both programs on the
-same machine and the same Python 3.10: Meld 3.20.4 from apt, qmeld with PySide6 6.12
-(these rows are from before the text panes were switched to Scintilla; the 10 MB
-pair measured again afterwards gave the same 1.2-1.3 s).
+Measured on Linux (Ubuntu 22.04 in WSL2, WSLg display), both programs on the same
+machine: Meld 3.20.4 from apt on the system's Python 3.10, qmeld with PySide6 6.12 on
+Python 3.12 (its Scintilla binding needs 3.11 or later). The time until a window is
+visible is left out: it could not be read for Meld on this setup, and qmeld's was
+0.3-0.7 s.
 
-| Lines | Tool | Window shown | Done | CPU time | Peak memory |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 20,000 | Meld | 0.5-1.0 s | 1.5-2.0 s | 1.3 s | 193 MB |
-| 20,000 | qmeld | 0.4-0.5 s | 0.4-0.5 s | 0.3 s | 108 MB |
-| 100,000 (5.9 MB) | Meld | 0.6 s | 3.6 s | 3.4 s | 266 MB |
-| 100,000 (5.9 MB) | qmeld | 0.9 s | 0.9 s | 0.8 s | 223 MB |
-| 165,000 (9.8 MB) | Meld | 0.7 s | 5.2 s | 5.1 s | 322 MB |
-| 165,000 (9.8 MB) | qmeld | 1.3 s | 1.3 s | 1.3 s | 314 MB |
-| 165,000 (9.8 MB), 55 changes | Meld | 0.6 s | 5.2 s | 5.0 s | 330 MB |
-| 165,000 (9.8 MB), 55 changes | qmeld | 1.2-1.3 s | 1.2-1.3 s | 1.1-1.2 s | 311 MB |
+| Lines | Tool | Done | CPU time | Peak memory |
+| ---: | --- | ---: | ---: | ---: |
+| 21,000 (1.2 MB) | Meld | 1.5 s | 1.4 s | 99 MB |
+| 21,000 (1.2 MB) | qmeld | 0.4 s | 0.3 s | 106 MB |
+| 100,000 (5.9 MB) | Meld | 3.8-3.9 s | 4.0 s | 172 MB |
+| 100,000 (5.9 MB) | qmeld | 0.6 s | 0.5 s | 184 MB |
+| 165,000 (9.8 MB) | Meld | 5.7-6.1 s | 6.0 s | 226 MB |
+| 165,000 (9.8 MB) | qmeld | 0.7-0.8 s | 0.7 s | 271 MB |
+| 165,000 (9.8 MB), 55 changes | Meld | 5.6-5.8 s | 5.9 s | 233 MB |
+| 165,000 (9.8 MB), 55 changes | qmeld | 0.6-0.7 s | 0.6 s | 265 MB |
 
 What the numbers say, and do not say:
 
-- qmeld is ready sooner on files of any size, by about 4x at 10 MB. On the large
-  files Meld puts its window up sooner (0.6-0.7 s against 1.2-1.3 s) and then keeps
-  working for seconds. Memory is about the same.
+- qmeld is ready sooner on files of any size, by about 8x at 10 MB (0.7 s against
+  5.7-6.1 s). The same 10 MB pair took 1.3 s with Qt's text widget before the switch
+  to Scintilla.
+- Memory is about the same, qmeld's a little higher. An earlier measurement of Meld
+  (with a different script and apparently a different way of counting memory) gave 193,
+  266 and 322 MB for the 20,000, 100,000 and 165,000 line files, against 99, 172 and
+  226 MB here; the cause of the difference was not found. Both runs gave the same CPU
+  time, so the times can be trusted more than the memory figures.
 - Meld's time is the same with 55 changes as with 2,200, so it is spent on the file as
   a whole, not on the changes. The diff algorithm is Meld's own code in both, and the
   line diff itself is quick: about 0.1 s for the 10 MB pair (timed on Windows, with
@@ -351,8 +358,6 @@ in WSL2 with 15 GB of memory; a run was stopped when the program passed 11 GB.
 | 100 MB | qmeld | 6.6 s | 6.7 s | 1.5 GB |
 | 500 MB | Meld | 258 s | 269 s | 6.8 GB |
 | 500 MB | qmeld | 31 s | 32 s | 7.0 GB |
-| 1 GB | Meld | stopped at 11 GB after 7 min | 445 s | 11 GB |
-| 1 GB | qmeld | stopped at 11 GB after about 1 min | 63 s | 11 GB |
 
 - qmeld is about 8 times quicker on both sizes that finished, with the same peak
   memory. Both programs hold every line of both files as Python strings for the

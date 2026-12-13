@@ -2,6 +2,8 @@
 
     python3 maint/bench_vs_meld_linux.py MB [MB ...]
 
+MB may be fractional (1.2 is about 20,000 lines).
+
 Needs a display (``DISPLAY``; WSLg is fine), ``xdotool``, and two commands in the
 environment: ``BENCH_MELD`` (default ``meld``) and ``BENCH_QMELD`` (default
 ``python3 -m qmeld``). A change is put every BENCH_EVERY lines (default 75).
@@ -24,16 +26,16 @@ import time
 TICK = os.sysconf("SC_CLK_TCK")
 
 
-def make_files(folder: str, megabytes: int, every: int) -> tuple[str, str, int]:
+def make_files(folder: str, megabytes: float, every: int) -> tuple[str, str, int]:
     rng = random.Random(1)
     alphabet = "abcdefghij klmnop"
-    a, b = os.path.join(folder, f"a{megabytes}.txt"), os.path.join(folder, f"b{megabytes}.txt")
-    target = megabytes * 2**20
+    a, b = os.path.join(folder, "a.txt"), os.path.join(folder, "b.txt")
+    target = int(megabytes * 2**20)
     written, i = 0, 0
     with open(a, "w") as fa, open(b, "w") as fb:
         while written < target:
             block, other = [], []
-            for _ in range(5000):
+            for _ in range(1000):
                 line = f"line {i} " + "".join(rng.choices(alphabet, k=50))
                 block.append(line)
                 other.append(line + " CHANGED" if i % every == 0 else line)
@@ -94,7 +96,7 @@ def run(command: list[str], timeout: float, max_bytes: int) -> dict:
                 break
             if cpu - last_cpu > 0.05:
                 last_cpu, idle_since = cpu, None
-            elif shown is not None:
+            elif cpu > 0.2:  # started working (a window may go unseen by xdotool)
                 idle_since = idle_since if idle_since is not None else now
                 if now - idle_since >= 1.5:
                     result["done"] = idle_since
@@ -111,11 +113,12 @@ def run(command: list[str], timeout: float, max_bytes: int) -> dict:
 def fmt(r: dict) -> str:
     shown = f"{r['shown']:.1f} s" if r["shown"] is not None else "-"
     done = f"{r['done']:.1f} s" if r["done"] is not None else (r["note"] or "-")
-    return f"window {shown:>8}   done {done:>22}   cpu {r['cpu']:7.1f} s   peak {r['peak'] / 2**30:5.1f} GB"
+    peak = f"{r['peak'] / 2**30:.1f} GB" if r["peak"] >= 2**30 else f"{r['peak'] / 2**20:.0f} MB"
+    return f"window {shown:>8}   done {done:>22}   cpu {r['cpu']:7.1f} s   peak {peak:>8}"
 
 
 def main() -> None:
-    sizes = [int(x) for x in sys.argv[1:]] or [100]
+    sizes = [float(x) for x in sys.argv[1:]] or [100.0]
     every = int(os.environ.get("BENCH_EVERY", "75"))
     timeout = float(os.environ.get("BENCH_TIMEOUT", "900"))
     max_bytes = int(float(os.environ.get("BENCH_MAX_GB", "11")) * 2**30)
@@ -125,10 +128,13 @@ def main() -> None:
         "Meld": shlex.split(os.environ.get("BENCH_MELD", "meld")),
         "qmeld": shlex.split(os.environ.get("BENCH_QMELD", "python3 -m qmeld")),
     }
+    only = os.environ.get("BENCH_ONLY")  # e.g. "qmeld" to leave Meld out
+    if only:
+        tools = {k: v for k, v in tools.items() if k.lower() == only.lower()}
     try:
         for mb in sizes:
             a, b, lines = make_files(folder, mb, every)
-            print(f"\n{mb} MB, {lines:,} lines, a change every {every}", flush=True)
+            print(f"\n{mb:g} MB, {lines:,} lines, a change every {every}", flush=True)
             for name, cmd in tools.items():
                 print(f"  {name:6}", fmt(run(cmd + [a, b], timeout, max_bytes)), flush=True)
                 time.sleep(3)  # let the memory go back to the system
