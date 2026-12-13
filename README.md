@@ -272,23 +272,8 @@ Opening the same two files, a change every 75 lines (and, for the last rows, eve
 3,000 lines), measured twice each; the runs agreed within a few percent. "Done" is
 when the process had been idle for 1.5 s.
 
-**Windows 11** (qmeld on Python 3.12 and PySide6 6.12; Meld 3.24 from MSYS2 with GTK):
-
-| Lines | Tool | Window shown | Done | CPU time | Peak memory |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 1,000 | Meld | 1.0 s | 1.8 s | 2.2 s | 116 MB |
-| 1,000 | qmeld | 0.4 s | 0.5 s | 0.5 s | 84 MB |
-| 20,000 | Meld | 1.0 s | 3.2 s | 4.0 s | 136 MB |
-| 20,000 | qmeld | 0.5 s | 0.5 s | 0.5 s | 110 MB |
-| 100,000 | Meld | 1.0 s | 11.0 s | 11.5 s | 217 MB |
-| 100,000 | qmeld | 1.0 s | 1.0 s | 1.0 s | 223 MB |
-| 165,000 (10 MB) | Meld | 1.0 s | 17.8 s | 18.2 s | 292 MB |
-| 165,000 (10 MB) | qmeld | 1.4 s | 1.6 s | 1.4 s | 313 MB |
-| 165,000 (10 MB), 55 changes | Meld | 1.0 s | 17.3 s | 17.8 s | 293 MB |
-| 165,000 (10 MB), 55 changes | qmeld | 1.4 s | 1.4 s | 1.4 s | 311 MB |
-
-**Linux** (Ubuntu 22.04 in WSL2, a virtual X display; both programs on the same
-Python 3.10 and the same machine; Meld 3.20.4 from apt, qmeld with PySide6 6.12):
+Measured on Linux (Ubuntu 22.04 in WSL2, a virtual X display), both programs on the
+same machine and the same Python 3.10: Meld 3.20.4 from apt, qmeld with PySide6 6.12.
 
 | Lines | Tool | Window shown | Done | CPU time | Peak memory |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -303,27 +288,23 @@ Python 3.10 and the same machine; Meld 3.20.4 from apt, qmeld with PySide6 6.12)
 
 What the numbers say, and do not say:
 
-- qmeld is faster to be ready on files of any size, by about 4x at 10 MB on Linux
-  and about 11x on Windows; Meld puts its window up sooner on the large files
-  (0.6-1.0 s against 1.3-1.4 s) and then keeps working for seconds. Memory is
-  about the same.
-- The diff algorithm is Meld's own and is not where the time goes: the line diff of
-  the 10 MB pair (2,200 changes) takes 0.09 s with Meld's installed engine and
-  0.11 s with qmeld's copy of it, in the same interpreter. Meld's time is the same
-  with 55 changes as with 2,200, so it is spent on the file as a whole (loading it
-  into the editor and what is done to it afterwards), not on the changes.
+- qmeld is ready sooner on files of any size, by about 4x at 10 MB. On the large
+  files Meld puts its window up sooner (0.6-0.7 s against 1.2-1.3 s) and then keeps
+  working for seconds. Memory is about the same.
+- Meld's time is the same with 55 changes as with 2,200, so it is spent on the file as
+  a whole, not on the changes. The diff algorithm is Meld's own code in both, and the
+  line diff itself is quick: about 0.1 s for the 10 MB pair (timed on Windows, with
+  Meld's installed engine and qmeld's copy of it on different Python versions, so
+  only roughly comparable).
 - What qmeld does differently: it marks the changed characters only in the part of
   the file on screen, re-diffs only around an edit, and hands the text to Qt's
   editor once, which paints only the visible lines. Where Meld's seconds go was not
   profiled; that they grow with the size of the file, not with the number of
   changes, says it is work done on every line.
-- Meld is much slower on Windows than on Linux (17.8 s against 5.2 s for the same
-  10 MB pair), so a good part of the gap there is GTK on Windows, not Meld's code.
 - One kind of synthetic file (plain text lines) on one machine. Three-way
-  comparisons, very long lines and folder comparisons were not compared. On
-  Windows the two programs ran on different Python and toolkit versions; the
-  Linux run avoids that. `maint/bench_vs_meld.py` repeats the Windows
-  measurement.
+  comparisons, very long lines and folder comparisons were not compared.
+  `maint/bench_vs_meld.py` is a Windows-only script for repeating this kind of
+  measurement there.
 
 ## Architecture
 
