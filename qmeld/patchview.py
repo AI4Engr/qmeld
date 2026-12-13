@@ -28,7 +28,7 @@ from qmeld.chrome import style_header
 from qmeld.fileio import FileInfo, load_file, save_file
 
 #: Statuses in which "Apply" writes the file.
-APPLIES = ("applies", "moved", "loose", "new", "delete")
+APPLIES = ("applies", "moved", "loose", "partial", "new", "delete")
 
 
 @dataclass
@@ -45,6 +45,8 @@ class Analysis:
     total: int = 0
     #: a renamed file: the old path goes away when the new one is written
     remove: str | None = None
+    #: the hunks that did not fit, as a unified diff (written to ``<file>.rej``)
+    rejects: str = ""
 
 
 class PatchView(QWidget):
@@ -55,12 +57,19 @@ class PatchView(QWidget):
     #: the folder, the strip count or the direction changed
     changed = Signal()
 
-    def __init__(self, patch_path: str, patches: list[patch.FilePatch], base: str | None = None, parent=None):
+    def __init__(
+        self, patch_path: str, patches: list[patch.FilePatch], base: str | None = None, parent=None,
+        title: str | None = None,
+    ):
         super().__init__(parent)
         self.patch_path = os.path.abspath(patch_path)
+        #: what the tab says (a patch read from standard input has no file)
+        self.title = title or os.path.basename(self.patch_path)
         self.patches = patches
         self.base = os.path.abspath(base or os.path.dirname(self.patch_path))
         self.analyses: list[Analysis] = []
+        #: ``.rej`` files the last Apply wrote
+        self.rejects_written: list[str] = []
 
         self.base_edit = QLineEdit(self.base, self)
         self.base_edit.setToolTip("The folder the paths in the patch are relative to")
@@ -122,20 +131,27 @@ class PatchView(QWidget):
 
     # -- analysing ------------------------------------------------------------
 
-    def analyse(self, fp: patch.FilePatch) -> Analysis:
-        a = self._analyse(fp)
+    def places(self, fp: patch.FilePatch) -> tuple[str | None, str | None]:
+        """``(read from, write to)`` for a file patch. A plain ``diff`` of two
+        differently named files is not a rename: it changes the one that exists,
+        as ``patch`` does. Only a git patch moves a file."""
         old, new = patch.targets(fp, self.base, self.strip.value())
+        if not fp.git and old and new and os.path.normcase(old) != os.path.normcase(new):
+            old = new = old if os.path.isfile(old) or not os.path.isfile(new) else new
         if self.reverse.isChecked():
             old, new = new, old
+        return old, new
+
+    def analyse(self, fp: patch.FilePatch) -> Analysis:
+        a = self._analyse(fp)
+        old, new = self.places(fp)
         if a.status in APPLIES and old and new and os.path.normcase(old) != os.path.normcase(new):
             a.remove = old
         return a
 
     def _analyse(self, fp: patch.FilePatch) -> Analysis:
         reverse = self.reverse.isChecked()
-        old, new = patch.targets(fp, self.base, self.strip.value())
-        if reverse:
-            old, new = new, old
+        old, new = self.places(fp)
         total = len(fp.hunks)
         if fp.binary:
             return Analysis("binary", "Binary file, skipped", None, "", "", FileInfo(), 0, total)
@@ -172,7 +188,11 @@ class PatchView(QWidget):
         if fitted == 0 and total:
             return Analysis("failed", "Does not apply", path, text, text, info, 0, total)
         if res.failed:
-            return Analysis("partial", f"{fitted} of {total} hunks apply", path, text, res.text, info, fitted, total)
+            source_fp = patch.reversed_file(fp) if reverse else fp
+            return Analysis(
+                "partial", f"{fitted} of {total} hunks apply, the rest go to .rej", path, text, res.text, info,
+                fitted, total, rejects=patch.format_hunks(source_fp, res.failed),
+            )
         if any(o for o in res.offsets):
             return Analysis("moved", "Applies, at another line", path, text, res.text, info, fitted, total)
         if res.loose:
@@ -260,14 +280,20 @@ class PatchView(QWidget):
                 QMessageBox.Icon.Question, "Apply patch",
                 f"Change {len(todo)} file{'s' if len(todo) != 1 else ''} on disk?", parent=self,
             )
+            notes = []
+            partial = [self.patches[i].display_name for i in todo if self.analyses[i].status == "partial"]
+            if partial:
+                notes.append("Hunks that do not fit go to a .rej file next to:\n" + "\n".join(partial[:12]))
             if skipped:
-                box.setInformativeText("These do not apply and are left alone:\n" + "\n".join(skipped[:12]))
+                notes.append("These do not apply and are left alone:\n" + "\n".join(skipped[:12]))
+            box.setInformativeText("\n\n".join(notes))
             ok = box.addButton("&Apply", QMessageBox.ButtonRole.AcceptRole)
             box.addButton(QMessageBox.StandardButton.Cancel)
             box.exec()
             if box.clickedButton() is not ok:
                 return []
         written: list[str] = []
+        self.rejects_written = []
         problems: list[str] = []
         for i in todo:
             a = self.analyses[i]
@@ -278,6 +304,10 @@ class PatchView(QWidget):
                     save_file(a.target, a.result, a.info)
                     if a.remove and os.path.exists(a.remove):
                         os.remove(a.remove)
+                    if a.rejects:
+                        with open(a.target + ".rej", "w", encoding="utf-8", newline="") as f:
+                            f.write(a.rejects)
+                        self.rejects_written.append(a.target + ".rej")
                 written.append(a.target)
             except OSError as err:
                 problems.append(f"{a.target}: {err.strerror or err}")

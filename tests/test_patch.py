@@ -148,3 +148,61 @@ def test_form_feed_does_not_split_a_line():
     old, new = "a\x0cb\nc\n", "a\x0cb\nC\n"
     fp = patch.parse(patch.unified(old, new, "f", "f"))[0]
     assert patch.apply(old, fp).text == new
+
+
+CONTEXT = """*** old.txt\t2020-01-01
+--- new.txt\t2020-01-02
+***************
+*** 1,5 ****
+  a
+! b
+  c
+  d
+  e
+--- 1,5 ----
+  a
+! B
+  c
+  d
+  e
+***************
+*** 9 ****
+--- 10,11 ----
+  i
++ added
+"""
+
+
+def test_context_diff_is_read_like_a_unified_one():
+    fp = patch.parse(CONTEXT)[0]
+    assert (fp.old_path, fp.new_path) == ("old.txt", "new.txt")
+    assert len(fp.hunks) == 2 and (fp.added, fp.removed) == (2, 1)
+    old = "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
+    assert patch.apply(old, fp).text == "a\nB\nc\nd\ne\nf\ng\nh\ni\nadded\n"
+
+
+def test_context_diff_with_a_deleted_block():
+    text = (
+        "*** f\n--- g\n***************\n*** 1,4 ****\n  a\n- b\n- c\n  d\n--- 1,2 ----\n  a\n  d\n"
+    )
+    fp = patch.parse(text)[0]
+    assert patch.apply("a\nb\nc\nd\n", fp).text == "a\nd\n"
+
+
+def test_context_diff_made_by_difflib_round_trips():
+    import difflib
+
+    old = [f"line {i}\n" for i in range(30)]
+    new = list(old)
+    new[4] = "five\n"
+    del new[12]
+    new.insert(20, "inserted\n")
+    text = "".join(difflib.context_diff(old, new, "a.txt", "b.txt"))
+    fp = patch.parse(text)[0]
+    assert patch.apply("".join(old), fp).text == "".join(new)
+
+
+def test_format_hunks_reads_back():
+    fp = patch.parse(GIT)[0]
+    again = patch.parse(patch.format_hunks(fp, [0]))[0]
+    assert again.hunks[0].lines == fp.hunks[0].lines

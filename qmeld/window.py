@@ -223,19 +223,24 @@ class CompareWindow(QMainWindow):
         remember("repository", [folder])
         return view
 
-    def open_patch(self, path: str, base: str | None = None) -> PatchView | None:
-        """A ``.patch`` / ``.diff`` file in a tab: which files it changes and whether it fits."""
+    def open_patch(
+        self, path: str, base: str | None = None, data: bytes | None = None, title: str | None = None
+    ) -> PatchView | None:
+        """A ``.patch`` / ``.diff`` file in a tab: which files it changes and whether it fits.
+        ``data`` is the patch itself when it did not come from ``path`` (standard input)."""
         from qmeld import patch
         from qmeld.fileio import decode
 
         try:
-            with open(path, "rb") as f:
-                text, _info = decode(f.read())
+            if data is None:
+                with open(path, "rb") as f:
+                    data = f.read()
+            text, _info = decode(data)
             patches = patch.parse(text)
         except (OSError, patch.PatchError) as err:
             QMessageBox.warning(self, "Cannot open patch", f"{path}\n\n{getattr(err, 'strerror', None) or err}")
             return None
-        view = PatchView(path, patches, base)
+        view = PatchView(path, patches, base, title=title)
         self.add_tab(view)
         return view
 
@@ -413,7 +418,7 @@ class CompareWindow(QMainWindow):
             return False
         return True
 
-    def save_patch(self, path: str | None = None) -> bool:
+    def save_patch(self, path: str | None = None, style: str | None = None) -> bool:
         """Write the current comparison (two files, or two folders) as a unified diff
         that turns the left side into the right one."""
         w = self.tabs.currentWidget()
@@ -422,19 +427,25 @@ class CompareWindow(QMainWindow):
         if isinstance(w, DirView) and w.scanning:
             QMessageBox.information(self, "Save as Patch", "Wait for the comparison to finish first.")
             return False
-        result = w.patch_text()
+        if path is not None and style is None:
+            style = "unified"
+        if style is None:  # asked below, with the file name
+            unified_filter, context_filter = "Unified patch (*.patch *.diff)", "Context patch (*.patch *.diff)"
+            first = next((p for p in getattr(w, "paths", None) or getattr(w, "roots", []) if p), "changes")
+            suggested = os.path.join(self._start_dir(), os.path.basename(str(first).rstrip("/\\")) + ".patch")
+            path, chosen = QFileDialog.getSaveFileName(
+                self, "Save as Patch", suggested, f"{unified_filter};;{context_filter}", unified_filter
+            )
+            if not path:
+                return False
+            style = "context" if chosen == context_filter else "unified"
+        result = w.patch_text(style=style)
         skipped: list[str] = []
         if isinstance(result, tuple):
             result, skipped = result
         if not result:
             QMessageBox.information(self, "Save as Patch", "There are no differences to write.")
             return False
-        if path is None:
-            first = next((p for p in getattr(w, "paths", None) or getattr(w, "roots", []) if p), "changes")
-            suggested = os.path.join(self._start_dir(), os.path.basename(str(first).rstrip("/\\")) + ".patch")
-            path, _ = QFileDialog.getSaveFileName(self, "Save as Patch", suggested, "Patch (*.patch *.diff)")
-            if not path:
-                return False
         try:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(result)
@@ -1168,7 +1179,7 @@ class CompareWindow(QMainWindow):
         if isinstance(widget, DirView):
             return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
         if isinstance(widget, PatchView):
-            return os.path.basename(widget.patch_path)
+            return widget.title
         if isinstance(widget, StartPage):
             return "New comparison"
         return ""

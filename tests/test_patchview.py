@@ -192,3 +192,91 @@ def test_save_patch_is_not_offered_for_three_way(qtbot, tmp_path):
     win = CompareWindow(FileDiffView(["a\n", "b\n", "c\n"]))
     qtbot.addWidget(win)
     assert win.save_patch(str(tmp_path / "o.patch")) is False
+
+
+def test_partly_fitting_file_is_applied_and_the_rest_goes_to_rej(qtbot, tmp_path):
+    text = (
+        "--- a/f.txt\n+++ b/f.txt\n"
+        "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
+        "@@ -8,3 +8,3 @@\n x\n-nope\n+yes\n z\n"
+    )
+    (tmp_path / "f.txt").write_text("a\nb\nc\nd\ne\nf\ng\nx\nother\nz\n")
+    v = PatchView(str(tmp_path / "p.patch"), patch.parse(text), str(tmp_path))
+    qtbot.addWidget(v)
+    assert statuses(v) == ["partial"] and v.tree.topLevelItem(0).text(1).startswith("1 of 2 hunks")
+    v.apply(confirm=False)
+    assert (tmp_path / "f.txt").read_text() == "a\nB\nc\nd\ne\nf\ng\nx\nother\nz\n"
+    rej = (tmp_path / "f.txt.rej").read_text()
+    assert "-nope\n+yes\n" in rej and "+B" not in rej
+    assert v.rejects_written == [str(tmp_path / "f.txt.rej")]
+    # the .rej file is itself a patch that can be read again
+    assert patch.parse(rej)[0].hunks[0].removed == 1
+
+
+def test_a_context_diff_file_opens_like_a_unified_one(qtbot, tmp_path):
+    (tmp_path / "old.txt").write_text("a\nb\nc\nd\ne\nf\ng\nh\ni\n")
+    text = (
+        "*** old.txt\n--- new.txt\n***************\n*** 1,5 ****\n  a\n! b\n  c\n  d\n  e\n"
+        "--- 1,5 ----\n  a\n! B\n  c\n  d\n  e\n"
+    )
+    win = CompareWindow()
+    qtbot.addWidget(win)
+    pv = win.open_patch(str(tmp_path / "ctx.patch"), base=str(tmp_path), data=text.encode(), title="standard input")
+    assert win.tabs.tabText(win.tabs.indexOf(pv)) == "standard input"
+    pv.strip.setValue(0)
+    assert statuses(pv) == ["applies"]
+    pv.apply(confirm=False)
+    assert (tmp_path / "old.txt").read_text() == "a\nB\nc\nd\ne\nf\ng\nh\ni\n"
+
+
+def test_patch_from_standard_input(monkeypatch):
+    import io
+    import sys
+
+    class FakeStdin:
+        buffer = io.BytesIO(b"--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n")
+
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(sys, "stdin", FakeStdin())
+    args = cli.parse_args(["-"])
+    assert args.patch_data.startswith(b"--- a/f") and args.patch and not args.start_page
+
+
+def test_standard_input_without_a_pipe_is_an_error(monkeypatch, capsys):
+    import sys
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(sys, "stdin", Tty())
+    with pytest.raises(SystemExit):
+        cli.parse_args(["-"])
+    assert "standard input" in capsys.readouterr().err
+
+
+def test_save_patch_in_context_form(qtbot, tmp_path):
+    win = CompareWindow(FileDiffView(["a\nb\nc\n", "a\nB\nc\n"], paths=["f.txt", "f.txt"]))
+    qtbot.addWidget(win)
+    out = tmp_path / "ctx.patch"
+    assert win.save_patch(str(out), style="context")
+    text = out.read_text()
+    assert text.startswith("*** a/f.txt\n--- b/f.txt\n***************\n")
+    assert patch.apply("a\nb\nc\n", patch.parse(text)[0]).text == "a\nB\nc\n"
+
+
+def test_folder_patch_in_context_form_applies(qtbot, tmp_path):
+    from qmeld.dirview import DirView
+
+    left, right = make_folders(tmp_path)
+    v = DirView([str(left), str(right)])
+    qtbot.addWidget(v)
+    v.scan_now()
+    text, _ = v.patch_text(style="context")
+    assert "diff --git" not in text
+    pv = PatchView(str(tmp_path / "x.patch"), patch.parse(text), str(left))
+    qtbot.addWidget(pv)
+    pv.apply(confirm=False)
+    assert (left / "mod.txt").read_text() == "1\nTWO\n3\n"

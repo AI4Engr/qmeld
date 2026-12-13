@@ -51,10 +51,13 @@ change summary in the toolbar.*
   applies cleanly, at another line, partly, not at all, or already did. Preview
   opens the file against its patched version; Apply Selected / Apply All write the
   files that fit and leave the others alone. Strip level and folder are guessed and
-  can be changed; Reverse patch takes a patch out
+  can be changed; Reverse patch takes a patch out. A file where only some hunks fit
+  gets those, and the others are written to `<file>.rej`. Context diffs (`diff -c`)
+  are read as well as unified ones, and `git diff | qmeld -` reads the patch from
+  standard input
 - File > Save as Patch writes the comparison of two files, or of two folders, as a
-  unified diff from the left side to the right (edits included; binary files are
-  named and left out). `git apply` and `patch` take it
+  unified (or context) diff from the left side to the right (edits included; binary
+  files are named and left out). `git apply` and `patch` take it
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured

@@ -476,14 +476,14 @@ class DirView(QWidget):
             v.update()
         self._set_final_status()
 
-    def patch_text(self, context: int = 3) -> tuple[str, list[str]] | None:
+    def patch_text(self, context: int = 3, style: str = "unified") -> tuple[str, list[str]] | None:
         """A patch from the first folder to the second (two folders, scan finished);
         None otherwise. Also the names of files that were left out."""
         if self.comparison is None or self.scanning or self.num_panes != 2:
             return None
         from qmeld import patch
 
-        return patch.folder_patch(self.comparison, context)
+        return patch.folder_patch(self.comparison, context, style)
 
     def report_html(self, only_differences: bool = False) -> str | None:
         """The finished comparison as an HTML page; None while it is still scanning."""

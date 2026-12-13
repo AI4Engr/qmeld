@@ -118,6 +118,15 @@ def parse(text: str) -> list[FilePatch]:
             cur.old_path = "a/" + line[len("rename from "):]
         elif line.startswith("rename to ") and cur is not None:
             cur.new_path = "b/" + line[len("rename to "):]
+        elif (
+            line.startswith("*** ") and i + 2 < n and lines[i + 1].startswith("--- ")
+            and lines[i + 2].startswith("***************")
+        ):
+            cur = FilePatch(old_path=_header_path(line[4:]), new_path=_header_path(lines[i + 1][4:]))
+            patches.append(cur)
+            git_new = git_delete = False
+            i = _context_hunks(lines, i + 2, cur)
+            continue
         elif line.startswith("--- ") and i + 1 < n and lines[i + 1].startswith("+++ "):
             old, new = _header_path(line[4:]), _header_path(lines[i + 1][4:])
             if cur is None or cur.hunks or (cur.old_path is None and cur.new_path is None and not cur.git):
@@ -161,8 +170,91 @@ def parse(text: str) -> list[FilePatch]:
         i += 1
     patches = [p for p in patches if p.hunks or p.binary or (p.git and (p.is_new or p.is_delete or p.old_path != p.new_path))]
     if not patches:
-        raise PatchError("There is no unified diff in this file.")
+        raise PatchError("There is no unified or context diff in this file.")
     return patches
+
+
+CONTEXT_RANGE_RE = re.compile(r"^(?:\*\*\*|---) (\d+)(?:,(\d+))? (?:\*\*\*\*|----)\s*$")
+
+
+def _range(match) -> tuple[int, int]:
+    """``(start, length)`` of a ``*** 3,5 ****`` range (one number: one line)."""
+    first = int(match.group(1))
+    if match.group(2) is None:
+        return first, 1 if first else 0
+    return first, int(match.group(2)) - first + 1
+
+
+def _body(lines: list[str], i: int, tags: str) -> tuple[list[tuple[str, str]], int]:
+    """Lines of one half of a context hunk: a tag character, a space, the text."""
+    out = []
+    while i < len(lines) and lines[i] and lines[i][0] in tags and (len(lines[i]) == 1 or lines[i][1] == " "):
+        out.append((lines[i][:1], lines[i][2:]))
+        i += 1
+    return out, i
+
+
+def _context_hunks(lines: list[str], i: int, fp: FilePatch) -> int:
+    """Read the hunks of a context diff (``diff -c``) that start at the
+    ``***************`` line ``i``, as the same ``Hunk`` objects unified diffs give.
+    Returns the index of the first line after them."""
+    n = len(lines)
+    while i < n and lines[i].startswith("***************"):
+        i += 1
+        if i >= n or not (m := CONTEXT_RANGE_RE.match(lines[i])) or not lines[i].startswith("***"):
+            break
+        old_start, old_len = _range(m)
+        i += 1
+        old, i = _body(lines, i, " -!")
+        if i >= n or not (m := CONTEXT_RANGE_RE.match(lines[i])):
+            break
+        new_start, new_len = _range(m)
+        i += 1
+        new, i = _body(lines, i, " +!")
+        # A half with no changes is left out of the file: its context is the other half's
+        if not any(t in "-!" for t, _x in old):
+            old = [(" ", x) for t, x in new if t == " "]
+        if not any(t in "+!" for t, _x in new):
+            new = [(" ", x) for t, x in old if t == " "]
+        hunk = Hunk(old_start, old_len, new_start, new_len)
+        a = b = 0
+        while a < len(old) or b < len(new):
+            while a < len(old) and old[a][0] in "-!":
+                hunk.lines.append(("-", old[a][1], False))
+                a += 1
+            while b < len(new) and new[b][0] in "+!":
+                hunk.lines.append(("+", new[b][1], False))
+                b += 1
+            if a < len(old) and b < len(new):
+                hunk.lines.append((" ", old[a][1], False))
+                a += 1
+                b += 1
+        fp.hunks.append(hunk)
+    return i
+
+
+def reversed_file(fp: FilePatch) -> FilePatch:
+    """The patch that undoes ``fp``: sides swapped, added lines removed and back."""
+    flip = {" ": " ", "+": "-", "-": "+"}
+    hunks = [
+        Hunk(h.new_start, h.new_len, h.old_start, h.old_len, [(flip[t], x, e) for t, x, e in h.lines])
+        for h in fp.hunks
+    ]
+    return FilePatch(fp.new_path, fp.old_path, hunks, fp.binary, fp.git)
+
+
+def format_hunks(fp: FilePatch, indices: list[int]) -> str:
+    """The given hunks of ``fp`` written as a unified diff (the content of a
+    ``.rej`` file)."""
+    out = [f"--- {fp.old_path or '/dev/null'}\n+++ {fp.new_path or '/dev/null'}\n"]
+    for k in indices:
+        h = fp.hunks[k]
+        out.append(f"@@ -{h.old_start},{h.old_len} +{h.new_start},{h.new_len} @@\n")
+        for tag, text, no_eol in h.lines:
+            out.append(f"{tag}{text}\n")
+            if no_eol:
+                out.append("\\ No newline at end of file\n")
+    return "".join(out)
 
 
 def strip_path(path: str, strip: int) -> str:
@@ -293,16 +385,22 @@ def _lines(text: str) -> list[str]:
     return out
 
 
-def unified(old: str, new: str, old_name: str | None, new_name: str | None, context: int = 3, git: bool = False) -> str:
+def unified(
+    old: str, new: str, old_name: str | None, new_name: str | None, context: int = 3, git: bool = False,
+    style: str = "unified",
+) -> str:
     """A unified diff of two texts. ``old_name`` / ``new_name`` are the paths written
     in the headers (None: the file does not exist on that side). With ``git`` a
     ``diff --git`` line leads, so ``git apply`` takes it as well as ``patch``.
+    ``style="context"`` writes the older ``diff -c`` form instead (no git header).
     Returns "" when there is nothing to say."""
     import difflib
 
     if old == new and old_name == new_name:
         return ""
     head = ""
+    context_style = style == "context"
+    git = git and not context_style
     if git:
         head = f"diff --git a/{new_name or old_name} b/{new_name or old_name}\n"
         if old_name is None:
@@ -312,7 +410,8 @@ def unified(old: str, new: str, old_name: str | None, new_name: str | None, cont
     src = "/dev/null" if old_name is None else f"a/{old_name}"
     dst = "/dev/null" if new_name is None else f"b/{new_name}"
     body = []
-    for line in difflib.unified_diff(_lines(old), _lines(new), src, dst, n=context):
+    make = difflib.context_diff if context_style else difflib.unified_diff
+    for line in make(_lines(old), _lines(new), src, dst, n=context):
         if line.endswith("\n"):
             body.append(line)
         else:  # the last line of a file without a newline
@@ -322,7 +421,7 @@ def unified(old: str, new: str, old_name: str | None, new_name: str | None, cont
     return head + "".join(body)
 
 
-def folder_patch(comparison, context: int = 3) -> tuple[str, list[str]]:
+def folder_patch(comparison, context: int = 3, style: str = "unified") -> tuple[str, list[str]]:
     """A patch that turns the first folder of a finished two-folder comparison into
     the second, and the names of files left out (binary, unreadable)."""
     from qmeld.dirtree import Node, State
@@ -357,7 +456,7 @@ def folder_patch(comparison, context: int = 3) -> tuple[str, list[str]]:
         old_text, new_text = texts
         old_name = rel if left.exists else None
         new_name = rel if right.exists else None
-        piece = unified(old_text, new_text, old_name, new_name, context, git=True)
+        piece = unified(old_text, new_text, old_name, new_name, context, git=True, style=style)
         if piece:
             parts.append(piece)
     return "".join(parts), skipped

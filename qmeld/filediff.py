@@ -405,7 +405,7 @@ class FileDiffView(QWidget):
         self._update_detail()
         self.progress_changed.emit()
 
-    def patch_text(self, context: int = 3) -> str | None:
+    def patch_text(self, context: int = 3, style: str = "unified") -> str | None:
         """The first pane turned into the second, as a unified diff (edits included).
         None for a three-way comparison; "" when the two are the same."""
         if self.num_panes != 2:
@@ -413,7 +413,7 @@ class FileDiffView(QWidget):
         from qmeld import patch
 
         names = [os.path.basename(p) if p else f"pane{i + 1}" for i, p in enumerate(self.paths)]
-        return patch.unified(self.editors[0].text(), self.editors[1].text(), names[0], names[1], context)
+        return patch.unified(self.editors[0].text(), self.editors[1].text(), names[0], names[1], context, style=style)
 
     def report_html(self, only_differences: bool = False) -> str:
         """The comparison as it is now (edits included) as an HTML page."""
