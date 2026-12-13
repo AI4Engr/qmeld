@@ -302,7 +302,9 @@ Opening the same two files, a change every 75 lines (and, for the last rows, eve
 when the process had been idle for 1.5 s.
 
 Measured on Linux (Ubuntu 22.04 in WSL2, a virtual X display), both programs on the
-same machine and the same Python 3.10 (before the text panes were switched to Scintilla): Meld 3.20.4 from apt, qmeld with PySide6 6.12.
+same machine and the same Python 3.10: Meld 3.20.4 from apt, qmeld with PySide6 6.12
+(these rows are from before the text panes were switched to Scintilla; the 10 MB
+pair measured again afterwards gave the same 1.2-1.3 s).
 
 | Lines | Tool | Window shown | Done | CPU time | Peak memory |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -326,14 +328,41 @@ What the numbers say, and do not say:
   Meld's installed engine and qmeld's copy of it on different Python versions, so
   only roughly comparable).
 - What qmeld does differently: it marks the changed characters only in the part of
-  the file on screen, re-diffs only around an edit, and hands the text to Qt's
-  editor once, which paints only the visible lines. Where Meld's seconds go was not
-  profiled; that they grow with the size of the file, not with the number of
+  the file on screen, re-diffs only around an edit, and hands the text to the
+  editor (Scintilla) once, which paints only the visible lines. Where Meld's seconds
+  go was not profiled; that they grow with the size of the file, not with the number of
   changes, says it is work done on every line.
 - One kind of synthetic file (plain text lines) on one machine. Three-way
   comparisons, very long lines and folder comparisons were not compared.
   `maint/bench_vs_meld.py` is a Windows-only script for repeating this kind of
   measurement there.
+
+### Very large files
+
+The same kind of pair, 100 MB, 500 MB and 1 GB (1.7, 8.2 and 16 million lines, a
+change every 75 lines), once each, with `maint/bench_vs_meld_linux.py`. Meld ran on
+the system's Python 3.10, qmeld on 3.12 (its Scintilla binding needs 3.11 or later),
+in WSL2 with 15 GB of memory; a run was stopped when the program passed 11 GB.
+"Done" is when the process had been idle for 1.5 s.
+
+| Size | Tool | Done | CPU time | Peak memory |
+| ---: | --- | ---: | ---: | ---: |
+| 100 MB | Meld | 56 s | 58 s | 1.4 GB |
+| 100 MB | qmeld | 6.6 s | 6.7 s | 1.5 GB |
+| 500 MB | Meld | 258 s | 269 s | 6.8 GB |
+| 500 MB | qmeld | 31 s | 32 s | 7.0 GB |
+| 1 GB | Meld | stopped at 11 GB after 7 min | 445 s | 11 GB |
+| 1 GB | qmeld | stopped at 11 GB after about 1 min | 63 s | 11 GB |
+
+- qmeld is about 8 times quicker on both sizes that finished, with the same peak
+  memory. Both programs hold every line of both files as Python strings for the
+  diff, which is most of the memory: about 14 times the size of one file.
+- At 1 GB neither fits in this machine's memory; with more than 15 GB the
+  comparison would complete in both. qmeld asks before it starts if it expects the
+  files not to fit (the benchmark turns that question off).
+- Scrolling and jumping between changes are quick afterwards (a 650 MB pair with
+  140,000 changes, measured on Windows: 35 ms per scroll step).
+- One synthetic file kind on one machine, one run each.
 
 ## Architecture
 
