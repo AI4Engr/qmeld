@@ -413,6 +413,41 @@ class CompareWindow(QMainWindow):
             return False
         return True
 
+    def save_patch(self, path: str | None = None) -> bool:
+        """Write the current comparison (two files, or two folders) as a unified diff
+        that turns the left side into the right one."""
+        w = self.tabs.currentWidget()
+        if not isinstance(w, (FileDiffView, DirView)) or w.num_panes != 2:
+            return False
+        if isinstance(w, DirView) and w.scanning:
+            QMessageBox.information(self, "Save as Patch", "Wait for the comparison to finish first.")
+            return False
+        result = w.patch_text()
+        skipped: list[str] = []
+        if isinstance(result, tuple):
+            result, skipped = result
+        if not result:
+            QMessageBox.information(self, "Save as Patch", "There are no differences to write.")
+            return False
+        if path is None:
+            first = next((p for p in getattr(w, "paths", None) or getattr(w, "roots", []) if p), "changes")
+            suggested = os.path.join(self._start_dir(), os.path.basename(str(first).rstrip("/\\")) + ".patch")
+            path, _ = QFileDialog.getSaveFileName(self, "Save as Patch", suggested, "Patch (*.patch *.diff)")
+            if not path:
+                return False
+        try:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(result)
+        except OSError as err:
+            QMessageBox.critical(self, "Cannot save", f"{path}\n\n{err.strerror or err}")
+            return False
+        if skipped:
+            QMessageBox.information(
+                self, "Save as Patch",
+                "These files are not in the patch (binary or unreadable):\n\n" + "\n".join(skipped[:20]),
+            )
+        return True
+
     def ask_folders(self) -> None:
         paths: list[str] = []
         for label in ("first", "second"):
@@ -615,6 +650,8 @@ class CompareWindow(QMainWindow):
         self.open_patch_action.triggered.connect(self.ask_patch)
         self.open_session_action = QAction("Open Sess&ion…", self)
         self.open_session_action.triggered.connect(lambda: self.open_session())
+        self.save_patch_action = QAction("Save as &Patch…", self)
+        self.save_patch_action.triggered.connect(lambda: self.save_patch())
         self.export_html_action = QAction("&Export as HTML…", self)
         self.export_html_action.triggered.connect(lambda: self.export_html())
         self.open_folders_action.triggered.connect(self.ask_folders)
@@ -721,6 +758,8 @@ class CompareWindow(QMainWindow):
         self.file_menu.addSeparator()
         if isinstance(w, (FileDiffView, DirView)):
             self.file_menu.addAction(self.export_html_action)
+            self.file_menu.addAction(self.save_patch_action)
+            self.save_patch_action.setEnabled(w.num_panes == 2)
         if isinstance(w, FileDiffView):
             self._file_menus(w)
         elif isinstance(w, DirView):

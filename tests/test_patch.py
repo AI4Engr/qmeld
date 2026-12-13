@@ -125,3 +125,26 @@ def test_round_trip_of_random_edits():
         res = patch.apply(old_t, fp)
         assert res.clean and res.text == new_t
         assert patch.apply(new_t, fp, reverse=True).text == old_t
+
+
+def test_unified_makes_a_patch_that_applies():
+    old, new = "a\nb\nc\n", "a\nB\nc\nd"
+    text = patch.unified(old, new, "f.txt", "f.txt")
+    assert text.startswith("--- a/f.txt\n+++ b/f.txt\n") and "\\ No newline at end of file" in text
+    fp = patch.parse(text)[0]
+    assert patch.apply(old, fp).text == new
+
+
+def test_unified_for_new_and_deleted_files_and_nothing_to_say():
+    new = patch.unified("", "x\n", None, "n.txt", git=True)
+    assert "new file mode" in new and "--- /dev/null" in new
+    assert patch.parse(new)[0].is_new
+    gone = patch.unified("x\n", "", "g.txt", None, git=True)
+    assert patch.parse(gone)[0].is_delete
+    assert patch.unified("same\n", "same\n", "f", "f") == ""
+
+
+def test_form_feed_does_not_split_a_line():
+    old, new = "a\x0cb\nc\n", "a\x0cb\nC\n"
+    fp = patch.parse(patch.unified(old, new, "f", "f"))[0]
+    assert patch.apply(old, fp).text == new

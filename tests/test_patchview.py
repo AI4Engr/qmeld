@@ -140,3 +140,55 @@ def test_command_line_opens_a_patch(tmp_path):
     setup(tmp_path)
     args = cli.parse_args([str(tmp_path / "p.patch")])
     assert args.patch == str(tmp_path / "p.patch") and not args.start_page
+
+
+def make_folders(tmp_path):
+    left, right = tmp_path / "left", tmp_path / "right"
+    for root in (left, right):
+        (root / "sub").mkdir(parents=True)
+    (left / "same.txt").write_text("s\n")
+    (right / "same.txt").write_text("s\n")
+    (left / "mod.txt").write_text("1\n2\n3\n")
+    (right / "mod.txt").write_text("1\nTWO\n3\n")
+    (left / "sub" / "gone.txt").write_text("bye\n")
+    (right / "sub" / "new.txt").write_text("hi\n")
+    (left / "bin.dat").write_bytes(b"\x00\x01")
+    (right / "bin.dat").write_bytes(b"\x00\x02")
+    return left, right
+
+
+def test_folder_patch_turns_the_left_folder_into_the_right_one(qtbot, tmp_path):
+    from qmeld.dirview import DirView
+
+    left, right = make_folders(tmp_path)
+    v = DirView([str(left), str(right)])
+    qtbot.addWidget(v)
+    v.scan_now()
+    text, skipped = v.patch_text()
+    assert skipped == ["bin.dat"]
+    for fp in patch.parse(text):
+        pass
+    pv = PatchView(str(tmp_path / "x.patch"), patch.parse(text), str(left))
+    qtbot.addWidget(pv)
+    assert pv.strip.value() == 1
+    assert all(a.status in ("applies", "new", "delete") for a in pv.analyses)
+    pv.apply(confirm=False)
+    assert (left / "mod.txt").read_text() == "1\nTWO\n3\n"
+    assert (left / "sub" / "new.txt").read_text() == "hi\n"
+    assert not (left / "sub" / "gone.txt").exists()
+
+
+def test_save_patch_from_a_file_comparison(qtbot, tmp_path):
+    win = CompareWindow(FileDiffView(["a\nb\n", "a\nB\n"], paths=["x/f.txt", "y/f.txt"]))
+    qtbot.addWidget(win)
+    out = tmp_path / "out.patch"
+    assert win.save_patch(str(out))
+    text = out.read_text()
+    assert "-b\n+B\n" in text
+    assert patch.apply("a\nb\n", patch.parse(text)[0]).text == "a\nB\n"
+
+
+def test_save_patch_is_not_offered_for_three_way(qtbot, tmp_path):
+    win = CompareWindow(FileDiffView(["a\n", "b\n", "c\n"]))
+    qtbot.addWidget(win)
+    assert win.save_patch(str(tmp_path / "o.patch")) is False

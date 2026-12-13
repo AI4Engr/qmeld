@@ -52,6 +52,9 @@ change summary in the toolbar.*
   opens the file against its patched version; Apply Selected / Apply All write the
   files that fit and leave the others alone. Strip level and folder are guessed and
   can be changed; Reverse patch takes a patch out
+- File > Save as Patch writes the comparison of two files, or of two folders, as a
+  unified diff from the left side to the right (edits included; binary files are
+  named and left out). `git apply` and `patch` take it
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured

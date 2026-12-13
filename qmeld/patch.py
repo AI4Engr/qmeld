@@ -278,3 +278,86 @@ def apply(text: str, fp: FilePatch, reverse: bool = False) -> ApplyResult:
 def already_applied(text: str, fp: FilePatch) -> bool:
     """Whether the patch is already in the text (taking it out fits every hunk)."""
     return bool(fp.hunks) and apply(text, fp, reverse=True).clean
+
+
+# -- making a patch ---------------------------------------------------------------
+
+
+def _lines(text: str) -> list[str]:
+    """Lines with their newline; only ``\\n`` ends a line (``splitlines`` also
+    splits at form feeds and other characters a file may hold)."""
+    parts = text.split("\n")
+    out = [p + "\n" for p in parts[:-1]]
+    if parts[-1]:
+        out.append(parts[-1])
+    return out
+
+
+def unified(old: str, new: str, old_name: str | None, new_name: str | None, context: int = 3, git: bool = False) -> str:
+    """A unified diff of two texts. ``old_name`` / ``new_name`` are the paths written
+    in the headers (None: the file does not exist on that side). With ``git`` a
+    ``diff --git`` line leads, so ``git apply`` takes it as well as ``patch``.
+    Returns "" when there is nothing to say."""
+    import difflib
+
+    if old == new and old_name == new_name:
+        return ""
+    head = ""
+    if git:
+        head = f"diff --git a/{new_name or old_name} b/{new_name or old_name}\n"
+        if old_name is None:
+            head += "new file mode 100644\n"
+        elif new_name is None:
+            head += "deleted file mode 100644\n"
+    src = "/dev/null" if old_name is None else f"a/{old_name}"
+    dst = "/dev/null" if new_name is None else f"b/{new_name}"
+    body = []
+    for line in difflib.unified_diff(_lines(old), _lines(new), src, dst, n=context):
+        if line.endswith("\n"):
+            body.append(line)
+        else:  # the last line of a file without a newline
+            body.append(line + "\n\\ No newline at end of file\n")
+    if not body:
+        return head if git and (old_name is None or new_name is None) else ""
+    return head + "".join(body)
+
+
+def folder_patch(comparison, context: int = 3) -> tuple[str, list[str]]:
+    """A patch that turns the first folder of a finished two-folder comparison into
+    the second, and the names of files left out (binary, unreadable)."""
+    from qmeld.dirtree import Node, State
+    from qmeld.fileio import load_file, looks_binary
+
+    if comparison.num_panes != 2:
+        raise ValueError("A patch needs exactly two folders.")
+    parts: list[str] = []
+    skipped: list[str] = []
+    for node in comparison.rows():
+        if node.kind != Node.ITEM or node.is_dir:
+            continue
+        left, right = node.entries
+        rel = node.relative_path()
+        both = left.exists and right.exists
+        if both and node.state != State.MODIFIED:
+            continue
+        texts: list[str] = []
+        try:
+            for entry in (left, right):
+                text = ""
+                if entry.exists:
+                    if looks_binary(entry.path):
+                        raise ValueError("binary")
+                    text, info = load_file(entry.path)
+                    if info.eol != "\n":
+                        text = text.replace("\n", info.eol)
+                texts.append(text)
+        except (OSError, ValueError):
+            skipped.append(rel)
+            continue
+        old_text, new_text = texts
+        old_name = rel if left.exists else None
+        new_name = rel if right.exists else None
+        piece = unified(old_text, new_text, old_name, new_name, context, git=True)
+        if piece:
+            parts.append(piece)
+    return "".join(parts), skipped
