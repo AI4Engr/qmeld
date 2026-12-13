@@ -222,3 +222,59 @@ def test_right_click_menu_offers_the_take_actions_on_the_change_clicked(qtbot):
     qtbot.addWidget(two)
     names = [a.text() for a in two.editors[0].build_context_menu(pos).actions()]
     assert not any("Take" in n for n in names)
+
+
+TWO = ("a\nL1\nc\nd\nL2\nf\n", "a\nb1\nc\nd\nb2\nf\n", "a\nR1\nc\nd\nR2\nf\n")
+
+
+@pytest.mark.parametrize("kind, expected", [("left", TWO[0]), ("right", TWO[2])])
+def test_take_all_conflicts_is_one_undo_step(qtbot, kind, expected):
+    v = view(qtbot, *TWO)
+    assert v.unresolved_count() == 2
+    assert v.take_all_conflicts(kind) == 2
+    v.flush()
+    assert v.editors[1].text() == expected
+    assert v.unresolved_count() == 0
+    v.editors[1].undo()
+    assert v.editors[1].text() == TWO[1]
+
+
+def test_take_all_leaves_settled_conflicts_alone(qtbot):
+    v = view(qtbot, *TWO)
+    at(v, 1, 1)
+    v.take("right")
+    v.flush()
+    assert v.take_all_conflicts("left") == 1
+    assert v.editors[1].text() == "a\nR1\nc\nd\nL2\nf\n"
+
+
+def test_restore_base_undoes_a_take_for_that_change_only(qtbot):
+    v = view(qtbot, *TWO)
+    v.take_all_conflicts("left")
+    v.flush()
+    at(v, 1, 1)
+    assert v.restore_base()
+    v.flush()
+    assert v.editors[1].text() == "a\nb1\nc\nd\nL2\nf\n"
+    assert v.unresolved_count() == 1
+
+
+def test_restore_base_after_a_hand_edit_and_when_nothing_changed(qtbot):
+    v = view(qtbot, *TWO)
+    at(v, 1, 1)
+    assert not v.restore_base()  # the result still is the base
+    v.take("left-right")
+    v.flush()
+    assert v.restore_base()
+    assert v.editors[1].text() == TWO[1]
+
+
+def test_restore_base_after_taking_every_change_gives_the_base_back(qtbot):
+    v = view(qtbot, *TWO)
+    v.take_all_conflicts("right")
+    v.flush()
+    for line in (4, 1):
+        at(v, 1, line)
+        v.restore_base()
+        v.flush()
+    assert v.editors[1].text() == TWO[1]

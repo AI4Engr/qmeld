@@ -157,7 +157,7 @@ class FileDiffView(QWidget):
         if n == 3:
             for ed in self.editors:
                 ed.extra_menu_actions = lambda: [self._actions[f"take-{k}"] for k in
-                                                 ("left", "left-right", "right-left", "right")]
+                                                 ("left", "left-right", "right-left", "right")] + [self._actions["restore-base"]]
         if auto_merge and n == 3:
             self.set_roles(["Local", "Result", "Remote"])
             # Only the merge result is edited; it differs from any file on disk.
@@ -812,9 +812,64 @@ class FileDiffView(QWidget):
         self._place_cursor(self.editors[1], ref.start_b)
         return True
 
+    def take_all_conflicts(self, kind: str) -> int:
+        """Take the left or the right side for every conflict still open; one undo
+        step. Returns how many were settled."""
+        if kind not in ("left", "right") or self.num_panes != 3 or self.editors[1].isReadOnly():
+            return 0
+        differ, lines = self.model.differ, self.model.lines
+        pane = 0 if kind == "left" else 2
+        todo = []
+        for index in self.open_conflicts():
+            side = differ.get_chunk(index, pane, 1)
+            if side is None:
+                continue
+            todo.append((side.start_b, side.end_b, list(lines[pane][side.start_a : side.end_a])))
+        if not todo:
+            return 0
+        doc = self.editors[1].document()
+        cur = QTextCursor(doc)
+        cur.beginEditBlock()
+        for start, end, new in sorted(todo, reverse=True):  # bottom first: line numbers above stay valid
+            self._replace_result_lines(start, end, new)
+        cur.endEditBlock()
+        return len(todo)
+
+    def _result_edits(self):
+        """How the result differs from what it held when the comparison opened:
+        (original start, end, current start, end) for each differing stretch."""
+        import difflib
+
+        matcher = difflib.SequenceMatcher(None, self._original_result, self.model.lines[1], autojunk=False)
+        return [(i1, i2, j1, j2) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal"]
+
+    def restore_base(self) -> bool:
+        """Put back what the result held at the change under the cursor when the
+        comparison opened (the base), undoing any take or hand edit there."""
+        if self.num_panes != 3 or self.cursor_chunk is None or self.editors[1].isReadOnly():
+            return False
+        chunk = self.model.pane_chunk(self.cursor_chunk, 1)
+        if chunk is None:
+            return False
+        s, e = chunk.start_a, chunk.end_a
+        hits = [
+            edit for edit in self._result_edits()
+            if (edit[2] < e and edit[3] > s) or (edit[2] == edit[3] and s <= edit[2] <= e)
+        ]
+        if not hits:
+            return False
+        i1, i2 = min(h[0] for h in hits), max(h[1] for h in hits)
+        j1, j2 = min(h[2] for h in hits), max(h[3] for h in hits)
+        self._replace_result_lines(j1, j2, list(self._original_result[i1:i2]))
+        self._place_cursor(self.editors[1], j1)
+        return True
+
     def _update_take_actions(self) -> None:
         for kind in self.TAKE_KINDS:
             self._actions[f"take-{kind}"].setEnabled(self.can_take(kind))
+        self._actions["restore-base"].setEnabled(
+            self.num_panes == 3 and self.cursor_chunk is not None and not self.editors[1].isReadOnly()
+        )
 
     def delete_chunk(self, src: int, chunk) -> None:
         ed = self.editors[src]
@@ -1021,6 +1076,7 @@ class FileDiffView(QWidget):
         """The changes as the comparison opened. Whatever differs from them later
         has been dealt with (taken from a side, or edited by hand)."""
         self._baseline: set = set()
+        self._original_result = list(self.model.lines[1]) if self.num_panes == 3 else []
         self._baseline_options = self.model.options
         if self.num_panes == 3:
             differ = self.model.differ
@@ -1318,6 +1374,9 @@ class FileDiffView(QWidget):
             ("take-left-right", "Take Both, Left &then Right", ("Ctrl+2",), lambda: self.take("left-right")),
             ("take-right-left", "Take Both, Right then Le&ft", (), lambda: self.take("right-left")),
             ("take-right", "Take &Right", ("Ctrl+3",), lambda: self.take("right")),
+            ("restore-base", "Restore &Base", ("Ctrl+4",), self.restore_base),
+            ("take-all-left", "Take Left for All &Unresolved Conflicts", (), lambda: self.take_all_conflicts("left")),
+            ("take-all-right", "Take Right for All Unresolved Conf&licts", (), lambda: self.take_all_conflicts("right")),
             ("merge-all", "&Merge All Non-conflicting", (), self.merge_all_changes),
             ("pull-all-left", "Pull All from Left", (), lambda: self.pull_all_changes(PANE_LEFT)),
             ("pull-all-right", "Pull All from Right", (), lambda: self.pull_all_changes(PANE_RIGHT)),
