@@ -266,6 +266,30 @@ syntax highlighting, the toolbar and the ignore options. All of these are
 remembered, in `qmeld/qmeld.ini` under the user's configuration directory
 (`%APPDATA%` on Windows, `~/.config` on Linux).
 
+## Performance
+
+Opening the same two files, a change every 75 lines, on one Windows 11 machine
+(qmeld on Python 3.12 and PySide6 6.12; Meld 3.24 from MSYS2 with GTK; each
+measured twice, the runs agreed within a few percent):
+
+| Lines | Tool | Window shown | Comparison done | CPU time | Peak memory |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1,000 | Meld | 1.0 s | 1.8 s | 2.2 s | 116 MB |
+| 1,000 | qmeld | 0.4 s | 0.5 s | 0.5 s | 84 MB |
+| 20,000 | Meld | 1.0 s | 3.2 s | 4.0 s | 136 MB |
+| 20,000 | qmeld | 0.5 s | 0.5 s | 0.5 s | 110 MB |
+| 100,000 | Meld | 1.0 s | 11.0 s | 11.5 s | 217 MB |
+| 100,000 | qmeld | 1.0 s | 1.0 s | 1.0 s | 223 MB |
+
+The diff algorithm is Meld's own, so the difference is in what happens around
+it: qmeld marks the changed characters only in the part of the file on screen and
+re-diffs only around an edit, while Meld works through the whole file after the
+window appears. Memory is about the same. "Comparison done" is when the process
+had been idle for 1.5 s. This is one kind of synthetic file on one machine, with
+different Python and toolkit versions on each side; three-way comparisons, very
+long lines and folder comparisons were not compared. `maint/bench_vs_meld.py`
+repeats the measurement.
+
 ## Architecture
 
 - `qmeld/_vendor/meld/` holds the engine taken from Meld: the diff matchers,
