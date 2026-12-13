@@ -312,6 +312,11 @@ What the numbers say, and do not say:
   0.11 s with qmeld's copy of it, in the same interpreter. Meld's time is the same
   with 55 changes as with 2,200, so it is spent on the file as a whole (loading it
   into the editor and what is done to it afterwards), not on the changes.
+- What qmeld does differently: it marks the changed characters only in the part of
+  the file on screen, re-diffs only around an edit, and hands the text to Qt's
+  editor once, which paints only the visible lines. Where Meld's seconds go was not
+  profiled; that they grow with the size of the file, not with the number of
+  changes, says it is work done on every line.
 - Meld is much slower on Windows than on Linux (17.8 s against 5.2 s for the same
   10 MB pair), so a good part of the gap there is GTK on Windows, not Meld's code.
 - One kind of synthetic file (plain text lines) on one machine. Three-way
