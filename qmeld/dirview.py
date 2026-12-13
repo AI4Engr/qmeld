@@ -10,7 +10,7 @@ import os
 import shutil
 from datetime import datetime
 
-from PySide6.QtCore import QFile, QModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QFile, QFileSystemWatcher, QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeySequence, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -97,6 +97,7 @@ class DirView(QWidget):
         self.scanning = False
         self._steps = None
         self._expanded_before: set[str] | None = None
+        self._start_watching()
         self._selected_before: list[str] = []
         self._syncing = False
         #: id(node) -> its first-column item, for finding a row quickly
@@ -324,6 +325,55 @@ class DirView(QWidget):
                     v.setExpanded(index, expanded)
         finally:
             self._syncing = False
+        self._sync_watched()
+
+    # -- watching the folders on show ----------------------------------------
+
+    #: Wait this long after the last change before scanning again.
+    WATCH_DELAY_MS = 1000
+    #: Never watch more folders than this (inotify has a limit per user).
+    WATCH_LIMIT = 400
+
+    def _start_watching(self) -> None:
+        self._watcher = QFileSystemWatcher(self)
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(self.WATCH_DELAY_MS)
+        self._watch_timer.timeout.connect(self._folders_settled)
+        self._watcher.directoryChanged.connect(lambda _p: self._watch_timer.start())
+        self._watcher.fileChanged.connect(lambda _p: self._watch_timer.start())
+
+    def _sync_watched(self) -> None:
+        """Watch the roots, the folders that are open and the files shown in them:
+        what is on screen, not the whole tree. A folder reports files added or
+        removed; a file reports its own changes."""
+        if self.comparison is None:
+            return
+        wanted = {r for r in self.roots if os.path.isdir(r)}
+        for node in self.comparison.rows():
+            if len(wanted) >= self.WATCH_LIMIT:
+                break
+            parent = node.parent
+            shown = parent is None or parent.parent is None or self.is_expanded(parent)
+            if not shown or node.kind != Node.ITEM:
+                continue
+            if node.is_dir:
+                if self.is_expanded(node):
+                    wanted.update(e.path for e in node.entries if e.is_dir and e.exists)
+            else:
+                wanted.update(e.path for e in node.entries if e.exists)
+        have = set(self._watcher.directories()) | set(self._watcher.files())
+        if have - wanted:
+            self._watcher.removePaths(list(have - wanted))
+        new = [p for p in wanted - have if os.path.exists(p)]
+        if new:
+            self._watcher.addPaths(new)
+
+    def _folders_settled(self) -> None:
+        if self.scanning:  # try again when the scan in progress is over
+            self._watch_timer.start()
+            return
+        self.refresh()
 
     def _on_activated(self, index: QModelIndex) -> None:
         node = self.node_at(index)
@@ -398,6 +448,7 @@ class DirView(QWidget):
         self._steps = None
         self.stop_button.hide()
         self._populate()
+        self._sync_watched()
         self.scan_finished.emit()
 
     def _populate(self) -> None:

@@ -833,3 +833,25 @@ def test_huge_files_skip_the_text_filters(tmp_path):
     opts.text_filter_max_bytes = 10  # these files count as huge now
     unfiltered = opts.compare([str(a), str(b)])
     assert filtered != unfiltered  # filtered: same after comments; unfiltered: different
+
+
+def test_new_file_in_a_watched_folder_shows_up_by_itself(qtbot, tmp_path):
+    roots = make(tmp_path, {"a.txt": "1\n"}, {"a.txt": "1\n"})
+    v = shown(qtbot, roots)
+    v.WATCH_DELAY_MS = 100
+    v._watch_timer.setInterval(100)
+    assert ("only.txt" not in [n for _d, n in texts(v, 0)])
+    (tmp_path / "d0" / "only.txt").write_text("x\n")
+    qtbot.waitUntil(lambda: "only.txt" in [n for _d, n in texts(v, 0)], timeout=5000)
+
+
+def test_changed_file_content_is_noticed(qtbot, tmp_path):
+    roots = make(tmp_path, {"a.txt": "1\n"}, {"a.txt": "1\n"})
+    v = shown(qtbot, roots)
+    v._watch_timer.setInterval(100)
+    assert v.summary_counts()["modified"] == 0
+    p = tmp_path / "d1" / "a.txt"
+    p.write_text("changed, longer\n")
+    st = os.stat(p)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    qtbot.waitUntil(lambda: not v.scanning and v.summary_counts()["modified"] == 1, timeout=5000)

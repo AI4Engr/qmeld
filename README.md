@@ -43,6 +43,9 @@ change summary in the toolbar.*
   you have not edited reloads by itself and the comparison updates; in a pane with
   unsaved edits a notice offers to reload or leave it. Saving over a changed file
   asks first
+- A folder comparison scans again by itself when files are added, removed or
+  changed in the folders that are open (the open ones are watched, not the whole
+  tree); open folders and the selection stay as they were
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured
