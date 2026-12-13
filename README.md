@@ -280,11 +280,18 @@ measured twice, the runs agreed within a few percent):
 | 20,000 | qmeld | 0.5 s | 0.5 s | 0.5 s | 110 MB |
 | 100,000 | Meld | 1.0 s | 11.0 s | 11.5 s | 217 MB |
 | 100,000 | qmeld | 1.0 s | 1.0 s | 1.0 s | 223 MB |
+| 165,000 (10 MB) | Meld | 1.0 s | 17.8 s | 18.2 s | 292 MB |
+| 165,000 (10 MB) | qmeld | 1.4 s | 1.6 s | 1.4 s | 313 MB |
+| 165,000 (10 MB), 55 changes | Meld | 1.0 s | 17.3 s | 17.8 s | 293 MB |
+| 165,000 (10 MB), 55 changes | qmeld | 1.4 s | 1.4 s | 1.4 s | 311 MB |
 
-The diff algorithm is Meld's own, so the difference is in what happens around
-it: qmeld marks the changed characters only in the part of the file on screen and
-re-diffs only around an edit, while Meld works through the whole file after the
-window appears. Memory is about the same. "Comparison done" is when the process
+The diff algorithm is Meld's own and is not where the time goes: computing the
+line diff of the 10 MB pair (2,200 changes) takes 0.09 s with Meld's installed
+engine and 0.11 s with qmeld's copy of it. Meld's time is the same with 55
+changes as with 2,200, so it is spent on the file as a whole (loading it into
+the editor and what is done to it afterwards), not on the changes. qmeld marks
+the changed characters only in the part of the file on screen and re-diffs only
+around an edit. Memory is about the same. "Comparison done" is when the process
 had been idle for 1.5 s. This is one kind of synthetic file on one machine, with
 different Python and toolkit versions on each side; three-way comparisons, very
 long lines and folder comparisons were not compared. `maint/bench_vs_meld.py`

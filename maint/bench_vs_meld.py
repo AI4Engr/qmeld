@@ -1,6 +1,9 @@
 """Open the same pair of files in Meld and in qmeld and compare the cost (Windows only).
 
-    python maint/bench_vs_meld.py PYTHON_OF_MELD MELD_SCRIPT [SIZE ...]
+    python maint/bench_vs_meld.py PYTHON_OF_MELD MELD_SCRIPT [LINES ...]
+
+Set BENCH_EVERY=N to put a change every N lines (default 75). About 165,000
+lines make a 10 MB file.
 
 for example, with Meld from MSYS2:
 
@@ -23,11 +26,11 @@ class PMC(ctypes.Structure):
         "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
         "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
 
-def make_files(d, n, seed=1):
+def make_files(d, n, seed=1, every=75):
     rng = random.Random(seed)
     base = [f"line {i} " + "".join(rng.choice("abcdefghij klmnop") for _ in range(50)) for i in range(n)]
     other = list(base)
-    for i in range(0, n, 75):
+    for i in range(0, n, every):
         other[i] = other[i] + " CHANGED"
     a, b = os.path.join(d, f"a{n}.txt"), os.path.join(d, f"b{n}.txt")
     open(a, "w").write("\n".join(base) + "\n")
@@ -88,9 +91,10 @@ if __name__ == "__main__":
     d = tempfile.mkdtemp(prefix="qmeld-bench-")
     meld = [sys.argv[1], sys.argv[2]]
     qmeld = [sys.executable, "-m", "qmeld"]
+    every = int(os.environ.get("BENCH_EVERY", "75"))
     for n in sizes:
-        a, b = make_files(d, n)
-        print(f"--- {n} lines, a change every 75 lines")
+        a, b = make_files(d, n, every=every)
+        print(f"--- {n} lines ({os.path.getsize(a) / 2**20:.1f} MB), a change every {every} lines")
         for rep in range(2):
             run(meld + [a, b], f"Meld ({rep+1})")
             run(qmeld + [a, b], f"qmeld ({rep+1})")
