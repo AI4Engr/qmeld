@@ -5,7 +5,7 @@ import os
 from bisect import bisect_right
 from functools import partial
 
-from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QTextCursor
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QMessageBox, QWidget
 
@@ -170,6 +170,7 @@ class FileDiffView(QWidget):
         self.apply_theme()
         if app := QApplication.instance():
             app.installEventFilter(self)
+        self._start_watching()
 
     # -- syntax highlighting ------------------------------------------------
 
@@ -955,6 +956,45 @@ class FileDiffView(QWidget):
 
     # -- files changed by another program ------------------------------------
 
+    #: Editors save in several writes, so wait for the dust to settle.
+    WATCH_DELAY_MS = 300
+
+    def _start_watching(self) -> None:
+        self._watcher = QFileSystemWatcher(self)
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(self.WATCH_DELAY_MS)
+        self._watch_timer.timeout.connect(self._disk_settled)
+        self._watcher.fileChanged.connect(lambda _p: self._watch_timer.start())
+        self._watcher.directoryChanged.connect(lambda _p: self._watch_timer.start())
+        self._sync_watched()
+
+    def _sync_watched(self) -> None:
+        """Watch each pane's file, and its folder too: many editors save by
+        writing a new file and renaming it over the old one, which ends the
+        watch on the file itself."""
+        wanted = set()
+        for path in self.paths:
+            if path and os.path.exists(path):
+                wanted.add(os.path.abspath(path))
+                wanted.add(os.path.dirname(os.path.abspath(path)))
+        have = set(self._watcher.files()) | set(self._watcher.directories())
+        gone = [p for p in have - wanted]
+        if gone:
+            self._watcher.removePaths(gone)
+        new = [p for p in wanted - have]
+        if new:
+            self._watcher.addPaths(new)
+
+    def _disk_settled(self) -> None:
+        """A watched file changed and stayed quiet: reload the panes nobody has
+        edited, and ask about the others."""
+        self._sync_watched()
+        for pane in self.changed_panes():
+            if not self.is_modified(pane):
+                self.reload_with_encoding(pane, None)
+        self.check_external_changes()
+
     def changed_panes(self) -> list[int]:
         """Panes whose file was modified on disk since it was read and that the
         user has not already said to leave alone."""
@@ -1050,6 +1090,7 @@ class FileDiffView(QWidget):
         assert self.num_panes >= 2
         self.paths[1] = path
         self.merge_target = path if self.num_panes == 3 else None
+        self._sync_watched()
         if info is not None:
             self.infos[1] = info
         if self.num_panes == 3 and self.roles is None:
@@ -1172,6 +1213,7 @@ class FileDiffView(QWidget):
             return False
         renamed = path != self.paths[pane]
         self.paths[pane] = path
+        self._sync_watched()
         if pane != 1 or self.num_panes != 3 or self.merge_target in (None, path):
             self.saved_panes.add(pane)
         if pane == 1 and self.num_panes == 3:

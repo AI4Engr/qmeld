@@ -39,9 +39,10 @@ change summary in the toolbar.*
   the status strip). Click the encoding in a pane's status strip to read the
   file again as another encoding, save it with another one, or change its
   line endings. When two files differ only in line endings, the toolbar says so.
-- When another program changes a file that is open, a notice under the panes
-  (on returning to the window or the tab) offers to reload it or leave it; saving
-  over a changed file asks first
+- When another program changes a file that is open, qmeld notices at once: a pane
+  you have not edited reloads by itself and the comparison updates; in a pane with
+  unsaved edits a notice offers to reload or leave it. Saving over a changed file
+  asks first
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured

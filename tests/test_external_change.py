@@ -125,3 +125,32 @@ def test_window_checks_the_current_tab_when_activated(qtbot, tmp_path):
     touch_later(paths[0], b"changed\n")
     win._on_application_state(Qt.ApplicationState.ApplicationActive)
     assert v.changebar.isVisible()
+
+
+def test_unedited_pane_reloads_by_itself_when_the_file_changes(qtbot, tmp_path):
+    v, paths = open_view(qtbot, tmp_path)
+    touch_later(paths[1], b"two changed\n")
+    qtbot.waitUntil(lambda: v.editors[1].text() == "two changed\n", timeout=5000)
+    assert not v.changebar.isVisible()
+    assert v.changed_panes() == []
+
+
+def test_edited_pane_is_not_replaced_only_announced(qtbot, tmp_path):
+    v, paths = open_view(qtbot, tmp_path)
+    type_into(v, 1, "mine")
+    touch_later(paths[1], b"theirs\n")
+    qtbot.waitUntil(lambda: v.changebar.isVisible(), timeout=5000)
+    assert v.editors[1].text() == "two\nmine"
+
+
+def test_file_replaced_by_rename_is_still_noticed(qtbot, tmp_path):
+    v, paths = open_view(qtbot, tmp_path)
+    tmp = tmp_path / "b.new"
+    tmp.write_bytes(b"swapped in\n")
+    st = os.stat(paths[1])
+    os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    os.replace(tmp, paths[1])
+    qtbot.waitUntil(lambda: v.editors[1].text() == "swapped in\n", timeout=5000)
+    # and the next change after the swap is noticed too
+    touch_later(paths[1], b"again\n")
+    qtbot.waitUntil(lambda: v.editors[1].text() == "again\n", timeout=5000)
