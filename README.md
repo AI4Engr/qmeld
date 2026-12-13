@@ -46,6 +46,12 @@ change summary in the toolbar.*
 - A folder comparison scans again by itself when files are added, removed or
   changed in the folders that are open (the open ones are watched, not the whole
   tree); open folders and the selection stay as they were
+- Patches: File > Open Patch (or `qmeld change.patch`, or drop a `.patch` / `.diff`
+  on the window) lists the files of a unified diff or `git diff`, with whether each
+  applies cleanly, at another line, partly, not at all, or already did. Preview
+  opens the file against its patched version; Apply Selected / Apply All write the
+  files that fit and leave the others alone. Strip level and folder are guessed and
+  can be changed; Reverse patch takes a patch out
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured

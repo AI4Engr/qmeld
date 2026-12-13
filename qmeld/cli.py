@@ -27,7 +27,8 @@ def parse_args(argv=None) -> argparse.Namespace:
         "files",
         nargs="*",
         metavar="PATH",
-        help="2 or 3 files or folders; a *.qmeld session file; or one folder in a git repository to "
+        help="2 or 3 files or folders; a *.qmeld session file; a *.patch or *.diff file (the files it changes, "
+        "relative to the current folder); or one folder in a git repository to "
         "see its changes; none opens the New comparison page",
     )
     p.add_argument(
@@ -56,6 +57,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     args.vc = None
     args.session = None
+    args.patch = None
+    if len(args.files) == 1 and args.files[0].lower().endswith((".patch", ".diff")) and os.path.isfile(args.files[0]):
+        if args.html or args.output or args.auto_merge:
+            p.error("a patch file cannot be combined with --html, --output or --auto-merge")
+        args.patch = os.path.abspath(args.files[0])
+        args.start_page = False
+        args.folders = False
+        return args
     if len(args.files) == 1 and args.files[0].lower().endswith(".qmeld") and os.path.isfile(args.files[0]):
         if args.html or args.output or args.auto_merge:
             p.error("a session file cannot be combined with --html, --output or --auto-merge")
@@ -204,6 +213,13 @@ def main(argv=None) -> int:
         win = CompareWindow()
         win.show()
         if not win.open_session(args.session):
+            return 2
+        app.exec()
+        return 0
+    if args.patch:
+        win = CompareWindow()
+        win.show()
+        if win.open_patch(args.patch, base=os.getcwd()) is None:
             return 2
         app.exec()
         return 0

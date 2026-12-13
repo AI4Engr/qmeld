@@ -15,6 +15,7 @@ from qmeld.header import HeaderBar, edge_cursor, resize_edges, round_window_corn
 from qmeld.dirview import DirView
 from qmeld.filediff import FileDiffView
 from qmeld.model import CompareOptions
+from qmeld.patchview import PatchView
 from qmeld.prefsdialog import PreferencesDialog
 from qmeld.startpage import StartPage, remember
 from qmeld.vcview import VcView
@@ -115,6 +116,8 @@ class CompareWindow(QMainWindow):
             )
         elif isinstance(widget, VcView):
             widget.open_requested.connect(lambda path, w=widget: self.open_vc_file(path, w))
+        elif isinstance(widget, PatchView):
+            widget.preview_requested.connect(lambda a, fp, w=widget: self.preview_patch(w, a, fp))
         elif isinstance(widget, StartPage):
             widget.compare_requested.connect(lambda paths, w=widget: self._start_compare(w, paths))
             widget.repository_requested.connect(lambda path, w=widget: self._start_repository(w, path))
@@ -219,6 +222,49 @@ class CompareWindow(QMainWindow):
         self.add_tab(view)
         remember("repository", [folder])
         return view
+
+    def open_patch(self, path: str, base: str | None = None) -> PatchView | None:
+        """A ``.patch`` / ``.diff`` file in a tab: which files it changes and whether it fits."""
+        from qmeld import patch
+        from qmeld.fileio import decode
+
+        try:
+            with open(path, "rb") as f:
+                text, _info = decode(f.read())
+            patches = patch.parse(text)
+        except (OSError, patch.PatchError) as err:
+            QMessageBox.warning(self, "Cannot open patch", f"{path}\n\n{getattr(err, 'strerror', None) or err}")
+            return None
+        view = PatchView(path, patches, base)
+        self.add_tab(view)
+        return view
+
+    def preview_patch(self, patch_view: PatchView, analysis, fp) -> FileDiffView:
+        """The file as it is now against the file with the patch applied. Saving the
+        right pane writes the file, which is the same as Apply for it."""
+        target = None if analysis.status == "delete" else analysis.target
+        # The left pane has no path: it is a copy of the file as it is now, and
+        # must not be reloaded when the right pane is saved over the file.
+        view = FileDiffView(
+            [analysis.source, analysis.result],
+            paths=[None, target],
+            infos=[FileInfo(), analysis.info if analysis.status != "new" else FileInfo()],
+        )
+        view.set_read_only([0])
+        view.set_labels(
+            [f"{os.path.normpath(analysis.target or fp.display_name)} (now)", "with the patch applied"],
+            f"{os.path.basename(fp.display_name)} (patch)",
+        )
+        view.saved.connect(lambda _pane, w=patch_view: w.rescan())
+        self.add_tab(view)
+        return view
+
+    def ask_patch(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Patch", self._start_dir(), "Patches (*.patch *.diff);;All files (*)"
+        )
+        if path:
+            self.open_patch(path)
 
     def ask_files(self) -> None:
         paths, _filter = QFileDialog.getOpenFileNames(
@@ -404,6 +450,9 @@ class CompareWindow(QMainWindow):
     def dropEvent(self, event) -> None:
         paths = self._dropped_paths(event.mimeData())
         event.acceptProposedAction()
+        if len(paths) == 1 and os.path.isfile(paths[0]) and paths[0].lower().endswith((".patch", ".diff")):
+            self.open_patch(paths[0])
+            return
         if len(paths) == 1:
             # One item: ask for the one to compare it with.
             other = (
@@ -562,6 +611,8 @@ class CompareWindow(QMainWindow):
         self.open_folders_action = QAction("Compare &Folders…", self)
         self.save_session_action = QAction("&Save Session…", self)
         self.save_session_action.triggered.connect(lambda: self.save_session())
+        self.open_patch_action = QAction("Open &Patch…", self)
+        self.open_patch_action.triggered.connect(self.ask_patch)
         self.open_session_action = QAction("Open Sess&ion…", self)
         self.open_session_action.triggered.connect(lambda: self.open_session())
         self.export_html_action = QAction("&Export as HTML…", self)
@@ -664,6 +715,7 @@ class CompareWindow(QMainWindow):
         self.file_menu.addAction(self.new_comparison_action)
         self.file_menu.addAction(self.open_files_action)
         self.file_menu.addAction(self.open_folders_action)
+        self.file_menu.addAction(self.open_patch_action)
         self.file_menu.addAction(self.open_session_action)
         self.file_menu.addAction(self.save_session_action)
         self.file_menu.addSeparator()
@@ -1076,6 +1128,8 @@ class CompareWindow(QMainWindow):
             return os.path.basename(os.path.abspath(widget.vc.location)) + f" ({widget.vc.NAME})"
         if isinstance(widget, DirView):
             return " — ".join(os.path.basename(r.rstrip("/\\")) or r for r in widget.roots)
+        if isinstance(widget, PatchView):
+            return os.path.basename(widget.patch_path)
         if isinstance(widget, StartPage):
             return "New comparison"
         return ""
