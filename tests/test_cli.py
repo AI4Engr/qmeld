@@ -81,7 +81,7 @@ def test_three_way_saved_middle_exits_0(qtbot, three):
 def test_saving_another_pane_does_not_count(qtbot, three):
     view = cli.build_view(cli.parse_args(list(three)))
     qtbot.addWidget(view)
-    view.editors[0].insertPlainText("x")
+    view.editors[0].addText("x")
     assert view.save(0)
     assert cli.exit_code(view) == 1
 
@@ -162,7 +162,7 @@ def test_no_question_once_the_conflict_is_resolved(qtbot, tmp_path, monkeypatch)
     view = conflict_view(tmp_path)
     win = CompareWindow(view)
     qtbot.addWidget(win)
-    view.editors[1].setPlainText("a\nL\nc\n")
+    view.editors[1].set_text("a\nL\nc\n")
     view.flush()
     view.save(1)
     assert view.unresolved_count() == 0
@@ -200,11 +200,11 @@ def test_settling_a_conflict_by_hand_counts_as_resolved(qtbot, tmp_path):
     view = conflict_view(tmp_path)
     qtbot.addWidget(view)
     assert view.unresolved_count() == 1 and "1 unresolved conflict" in view.progress_text()
-    view.editors[1].setPlainText("a\nsomething else\nc\n")
+    view.editors[1].set_text("a\nsomething else\nc\n")
     view.flush()
     assert view.model.differ.conflicts  # the engine still calls it a conflict
     assert view.unresolved_count() == 0
     assert "unresolved" not in view.progress_text()
-    view.editors[1].setPlainText("a\nb\nc\n")  # put the base text back: open again
+    view.editors[1].set_text("a\nb\nc\n")  # put the base text back: open again
     view.flush()
     assert view.unresolved_count() == 1

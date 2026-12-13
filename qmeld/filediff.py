@@ -6,7 +6,7 @@ from bisect import bisect_right
 from functools import partial
 
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence, QTextCursor
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QInputDialog, QMessageBox, QWidget
 
 from qmeld.chunkmap import ChunkMap
@@ -21,17 +21,9 @@ from qmeld.inline import inline_ranges, to_segments, utf16_col
 from qmeld.linkmap import LinkMap
 from qmeld.model import CompareOptions, ComparisonModel
 from qmeld.panestatus import PaneHeader, PaneStatus, encoding_name
-from qmeld.scrollsync import SCROLLBAR_INFLUENCE, calc_syncpoint, map_line
+from qmeld.scrollsync import SCROLLBAR_INFLUENCE, LineMapper, calc_syncpoint
 
 PANE_LEFT, PANE_RIGHT = -1, 1
-#: What QTextCursor.selectedText() uses for line breaks.
-PARAGRAPH_SEP = chr(0x2029)
-
-
-def block_lines(editor: DiffEditor) -> list[str]:
-    doc = editor.document()
-    return [doc.findBlockByNumber(i).text() for i in range(doc.blockCount())]
-
 
 class FileDiffView(QWidget):
     #: Emitted when any pane's modified flag or path changes.
@@ -50,10 +42,8 @@ class FileDiffView(QWidget):
         parent=None,
         options: CompareOptions | None = None,
         model: ComparisonModel | None = None,
-        documents: list | None = None,
     ):
-        """``model`` and ``documents`` (filled ``QTextDocument``s) come from ``bigopen``,
-        which prepares them off the GUI thread; ``texts`` is then not used."""
+        """``model`` comes from ``bigopen``, which compares the texts off the GUI thread."""
         super().__init__(parent)
         n = len(texts) if model is None else model.num_panes
         self.model = model or ComparisonModel(texts, auto_merge=auto_merge, options=options)
@@ -82,6 +72,7 @@ class FileDiffView(QWidget):
         #: Times an edit could not be applied incrementally (should stay 0).
         self.resync_count = 0
         self._syncing = False
+        self._mappers: dict = {}
         #: Names of the panes in a merge (Local, Result, Remote), or None.
         self.roles: list[str] | None = None
         #: The user closed the merge with conflicts left and asked for a failure status.
@@ -105,18 +96,12 @@ class FileDiffView(QWidget):
         layout.setSpacing(0)
         layout.setRowStretch(1, 1)
         col = 0
-        for i, (ed, text) in enumerate(zip(self.editors, texts if documents is None else [None] * n)):
-            if documents is not None:
-                documents[i].setDefaultFont(ed.font())
-                ed.setDocument(documents[i])
-                ed.refresh_for_document()
-            else:
-                ed.setPlainText(text)
-            if ed.document().blockCount() != len(self.model.lines[i]):
+        for i, (ed, text) in enumerate(zip(self.editors, texts)):
+            ed.set_text(text)
+            if ed.line_count() != len(self.model.lines[i]):
                 self._resync_pane(i)
-            ed.document().setModified(False)
-            ed.document().contentsChange.connect(partial(self._on_contents_change, i))
-            ed.document().modificationChanged.connect(self._on_state_changed)
+            ed.lines_edited.connect(partial(self._on_lines_edited, i))
+            ed.modification_changed.connect(self._on_state_changed)
             ed.scrolled.connect(partial(self._sync_vscroll, i))
             ed.scrolled.connect(self.queue_draw)
             ed.cursorPositionChanged.connect(self._update_cursor_chunk)
@@ -171,7 +156,7 @@ class FileDiffView(QWidget):
             self.set_roles(["Local", "Result", "Remote"])
             # Only the merge result is edited; it differs from any file on disk.
             self.set_read_only([0, 2])
-            self.editors[1].document().setModified(True)
+            self.editors[1].set_modified(True)
         self._remember_conflicts()
         self._remember_baseline()
         self._settled_pairs: dict = {}
@@ -192,13 +177,12 @@ class FileDiffView(QWidget):
         for i, ed in enumerate(self.editors):
             old = self.highlighters[i]
             if old is not None:
-                old.setDocument(None)
-                old.deleteLater()
+                old.release()
                 self.highlighters[i] = None
             lexer = syntax.lexer_for(self.paths[i]) if enabled else None
             if lexer is not None:
                 dark = theme.is_dark(ed.palette().base().color())
-                self.highlighters[i] = syntax.SyntaxHighlighter(ed.document(), lexer, dark)
+                self.highlighters[i] = syntax.SyntaxHighlighter(ed, lexer, dark)
 
     # -- basic state --------------------------------------------------------
 
@@ -211,8 +195,8 @@ class FileDiffView(QWidget):
 
     def is_modified(self, pane: int | None = None) -> bool:
         if pane is not None:
-            return self.editors[pane].document().isModified()
-        return any(ed.document().isModified() for ed in self.editors)
+            return self.editors[pane].is_modified()
+        return any(ed.is_modified() for ed in self.editors)
 
     def modified_panes(self) -> list[int]:
         return [i for i in range(self.num_panes) if self.is_modified(i)]
@@ -290,8 +274,8 @@ class FileDiffView(QWidget):
         return text
 
     def _update_position(self, pane: int) -> None:
-        cur = self.editors[pane].textCursor()
-        self.statuses[pane].set_position(cur.blockNumber() + 1, cur.positionInBlock() + 1)
+        ed = self.editors[pane]
+        self.statuses[pane].set_position(ed.cursor_line() + 1, ed.cursor_column() + 1)
 
     def set_display_actions(self, actions: list[QAction]) -> None:
         """What the Display button of each pane offers (shared with the menus)."""
@@ -299,9 +283,11 @@ class FileDiffView(QWidget):
             status.set_display_actions(actions)
 
     def update_chunks(self) -> None:
+        self._mappers.clear()
         differ = self.model.differ
         open_conflicts = self.unresolved_changes()
         settled = self.settled_changes()
+        self._index_inline_chunks()
         for i, ed in enumerate(self.editors):
             indexed = self.model.pane_chunks_indexed(i)
             ed.set_chunks(
@@ -319,7 +305,6 @@ class FileDiffView(QWidget):
             gutter.set_chunks(
                 list(differ.paired_all_single_changes(gutter.source, gutter.target))
             )
-        self._index_inline_chunks()
         self._update_cursor_chunk()
         self.queue_draw()
 
@@ -534,21 +519,18 @@ class FileDiffView(QWidget):
     def _resync_pane(self, pane: int) -> None:
         """Rebuild a pane's lines from its blocks and re-diff everything."""
         self.resync_count += 1
-        self.model.lines[pane] = block_lines(self.editors[pane])
+        self._mappers.clear()
+        self.model.lines[pane] = self.editors[pane].lines()
         self.model.refresh()
 
-    def _on_contents_change(self, pane: int, pos: int, removed: int, added: int):
-        doc = self.editors[pane].document()
+    def _on_lines_edited(self, pane: int, first: int, old_count: int, new_count: int):
+        self._mappers.clear()
+        ed = self.editors[pane]
         old = self.model.lines[pane]
-        first = doc.findBlock(pos).blockNumber()
-        end = min(pos + added, doc.characterCount() - 1)
-        last = doc.findBlock(end).blockNumber()
-        touched = last - first + 1
-        old_count = touched - (doc.blockCount() - len(old))
-        if old_count < 1 or first + old_count > len(old):
+        if first + old_count > len(old) or ed.line_count() != len(old) - old_count + new_count:
             self._resync_pane(pane)
         else:
-            new_lines = [doc.findBlockByNumber(i).text() for i in range(first, last + 1)]
+            new_lines = [ed.line_string(i) for i in range(first, first + new_count)]
             self.model.apply_edit(pane, first, old_count, new_lines)
         self._chunk_timer.start()
 
@@ -568,6 +550,13 @@ class FileDiffView(QWidget):
         finally:
             self._syncing = False
 
+    def _mapper(self, master: int, other: int) -> LineMapper:
+        """Where lines of ``master`` are in ``other``; rebuilt after any change."""
+        mapper = self._mappers.get((master, other))
+        if mapper is None:
+            mapper = self._mappers[(master, other)] = LineMapper(self.model.differ.pair_changes(master, other))
+        return mapper
+
     def _do_sync(self, master: int) -> None:
         # Positions are in lines, fractional: the panes scroll by pixels.
         ed = self.editors[master]
@@ -577,14 +566,12 @@ class FileDiffView(QWidget):
         upper = ed.pixel_maximum() / lh + page
         syncpoint = calc_syncpoint(value, 0, upper, page)
         target = value + page * syncpoint
-        master_len = ed.document().blockCount()
+        master_len = ed.line_count()
 
         for i in SCROLLBAR_INFLUENCE[master][: self.num_panes - 1]:
             other = self.editors[i]
-            other_len = other.document().blockCount()
-            other_line = map_line(
-                self.model.differ.pair_changes(master, i), target, master_len, other_len
-            )
+            other_len = other.line_count()
+            other_line = self._mapper(master, i).map(target, master_len, other_len)
             opage = other.visible_lines()
             val = other_line - opage * syncpoint
             other.stop_scrolling()
@@ -596,7 +583,7 @@ class FileDiffView(QWidget):
     # -- navigation ---------------------------------------------------------
 
     def cursor_line(self, pane: int) -> int:
-        return self.editors[pane].textCursor().blockNumber()
+        return self.editors[pane].cursor_line()
 
     def go_to_chunk(self, index: int | None, pane: int | None = None) -> None:
         if index is None:
@@ -612,11 +599,8 @@ class FileDiffView(QWidget):
         if line is None:
             return
         ed = self.editors[pane]
-        block = ed.document().findBlockByNumber(min(line, ed.document().blockCount() - 1))
-        cur = ed.textCursor()
-        cur.setPosition(block.position())
-        ed.setTextCursor(cur)
-        ed.centerCursor()
+        ed.place_cursor(min(line, ed.line_count() - 1))
+        ed.center_on_line(line)
         ed.setFocus()
 
     def next_diff(self) -> None:
@@ -698,17 +682,14 @@ class FileDiffView(QWidget):
             self.delete_chunk(pane, chunk)
 
     @staticmethod
-    def _insert_at_line(cursor: QTextCursor, ed: DiffEditor, line: int, text: str):
+    def _insert_at_line(ed: DiffEditor, line: int, text: str):
         """Meld's insert_at_line: past the last line, add a linebreak first."""
-        if line >= ed.document().blockCount():
+        if line >= ed.line_count():
             text = "\n" + text
-        cursor.setPosition(ed.line_pos(line))
-        cursor.insertText(text)
+        ed.insert_at(ed.line_pos(line), text)
 
     def _place_cursor(self, ed: DiffEditor, line: int) -> None:
-        cur = ed.textCursor()
-        cur.setPosition(ed.line_pos(line))
-        ed.setTextCursor(cur)
+        ed.place_cursor(line)
 
     def set_read_only(self, panes) -> None:
         """Make panes uneditable (repository copies): typing and chunk actions."""
@@ -723,13 +704,9 @@ class FileDiffView(QWidget):
             return
         s, d = self.editors[src], self.editors[dst]
         t0 = s.line_text(chunk.start_a, chunk.end_a)
-        cur = QTextCursor(d.document())
-        cur.beginEditBlock()
-        cur.setPosition(d.line_pos(chunk.start_b))
-        cur.setPosition(d.line_pos(chunk.end_b), QTextCursor.MoveMode.KeepAnchor)
-        cur.removeSelectedText()
-        self._insert_at_line(cur, d, chunk.start_b, t0)
-        cur.endEditBlock()
+        with d.edit_block():
+            d.delete_range(d.line_pos(chunk.start_b), d.line_pos(chunk.end_b))
+            self._insert_at_line(d, chunk.start_b, t0)
         self._place_cursor(d, chunk.start_b)
 
     def copy_chunk(self, src: int, dst: int, chunk, copy_up: bool) -> None:
@@ -737,18 +714,13 @@ class FileDiffView(QWidget):
             return
         s, d = self.editors[src], self.editors[dst]
         t0 = s.line_text(chunk.start_a, chunk.end_a)
-        cur = QTextCursor(d.document())
-        cur.beginEditBlock()
-        if copy_up:
-            if (
-                chunk.end_a >= s.document().blockCount()
-                and chunk.start_b < d.document().blockCount()
-            ):
-                t0 += "\n"
-            self._insert_at_line(cur, d, chunk.start_b, t0)
-        else:
-            self._insert_at_line(cur, d, chunk.end_b, t0)
-        cur.endEditBlock()
+        with d.edit_block():
+            if copy_up:
+                if chunk.end_a >= s.line_count() and chunk.start_b < d.line_count():
+                    t0 += "\n"
+                self._insert_at_line(d, chunk.start_b, t0)
+            else:
+                self._insert_at_line(d, chunk.end_b, t0)
 
     # -- taking a change into the result, whichever pane has the cursor ---------
 
@@ -780,32 +752,22 @@ class FileDiffView(QWidget):
     def _replace_result_lines(self, start: int, end: int, lines: list[str]) -> None:
         """Replace lines [start, end) of the result with ``lines`` (one edit)."""
         ed = self.editors[1]
-        doc = ed.document()
-        count = doc.blockCount()
-        cur = QTextCursor(doc)
-        cur.beginEditBlock()
-        if start == end:
-            if lines:
-                if start >= count:
-                    cur.setPosition(doc.characterCount() - 1)
-                    cur.insertText("\n" + "\n".join(lines))
-                else:
-                    cur.setPosition(ed.line_pos(start))
-                    cur.insertText("\n".join(lines) + "\n")
-        elif lines:
-            last = doc.findBlockByNumber(end - 1)
-            cur.setPosition(ed.line_pos(start))
-            cur.setPosition(last.position() + last.length() - 1, QTextCursor.MoveMode.KeepAnchor)
-            cur.insertText("\n".join(lines))
-        else:
-            if end < count:
-                first, stop = ed.line_pos(start), ed.line_pos(end)
-            else:  # the last lines have no newline of their own: take the one before
-                first, stop = max(ed.line_pos(start) - 1, 0), doc.characterCount() - 1
-            cur.setPosition(first)
-            cur.setPosition(stop, QTextCursor.MoveMode.KeepAnchor)
-            cur.removeSelectedText()
-        cur.endEditBlock()
+        count = ed.line_count()
+        with ed.edit_block():
+            if start == end:
+                if lines:
+                    if start >= count:
+                        ed.insert_at(ed.length(), "\n" + "\n".join(lines))
+                    else:
+                        ed.insert_at(ed.line_pos(start), "\n".join(lines) + "\n")
+            elif lines:
+                ed.replace_range(ed.line_pos(start), ed.lineEndPosition(end - 1), "\n".join(lines))
+            else:
+                if end < count:
+                    first, stop = ed.line_pos(start), ed.line_pos(end)
+                else:  # the last lines have no newline of their own: take the one before
+                    first, stop = max(ed.line_pos(start) - 1, 0), ed.length()
+                ed.delete_range(first, stop)
 
     def take(self, kind: str) -> bool:
         """Put the left side, the right side, or both (in the given order) into the
@@ -847,12 +809,9 @@ class FileDiffView(QWidget):
             todo.append((side.start_b, side.end_b, list(lines[pane][side.start_a : side.end_a])))
         if not todo:
             return 0
-        doc = self.editors[1].document()
-        cur = QTextCursor(doc)
-        cur.beginEditBlock()
-        for start, end, new in sorted(todo, reverse=True):  # bottom first: line numbers above stay valid
-            self._replace_result_lines(start, end, new)
-        cur.endEditBlock()
+        with self.editors[1].edit_block():
+            for start, end, new in sorted(todo, reverse=True):  # bottom first: line numbers above stay valid
+                self._replace_result_lines(start, end, new)
         return len(todo)
 
     def _result_edits(self):
@@ -896,14 +855,11 @@ class FileDiffView(QWidget):
         if ed.isReadOnly():
             return
         start = ed.line_pos(chunk.start_a)
-        if chunk.end_a >= ed.document().blockCount():
+        if chunk.end_a >= ed.line_count():
             # At the end of the buffer remove the previous newline instead,
             # because the last line has none.
             start = max(start - 1, 0)
-        cur = QTextCursor(ed.document())
-        cur.setPosition(start)
-        cur.setPosition(ed.line_pos(chunk.end_a), QTextCursor.MoveMode.KeepAnchor)
-        cur.removeSelectedText()
+        ed.delete_range(start, ed.line_pos(chunk.end_a))
 
     def _replace_text(self, pane: int, text: str) -> None:
         """Replace a pane's whole text as one undoable edit."""
@@ -912,11 +868,8 @@ class FileDiffView(QWidget):
             return
         self._syncing = True
         try:
-            cur = QTextCursor(ed.document())
-            cur.beginEditBlock()
-            cur.select(QTextCursor.SelectionType.Document)
-            cur.insertText(text)
-            cur.endEditBlock()
+            with ed.edit_block():
+                ed.replace_range(0, ed.length(), text)
         finally:
             self._syncing = False
         self._sync_vscroll(0)
@@ -960,8 +913,8 @@ class FileDiffView(QWidget):
         ed.setReadOnly(False)
         self._replace_text(pane, text)
         ed.setReadOnly(read_only)
-        ed.document().clearUndoRedoStacks()
-        ed.document().setModified(False)
+        ed.clear_undo()
+        ed.set_modified(False)
         self.infos[pane] = info
         if self.num_panes == 3 and not self.is_modified(1):
             # what was open and what counts as settled are measured from the text
@@ -1081,7 +1034,7 @@ class FileDiffView(QWidget):
         info = self.infos[pane]
         if info.encoding.replace("_", "-") != codec.replace("_", "-"):
             info.encoding, info.guessed = codec, False
-            self.editors[pane].document().setModified(True)
+            self.editors[pane].set_modified(True)
         self._update_labels()
         self.state_changed.emit()
         return True
@@ -1091,7 +1044,7 @@ class FileDiffView(QWidget):
         info = self.infos[pane]
         if info.eol != eol:
             info.eol = eol
-            self.editors[pane].document().setModified(True)
+            self.editors[pane].set_modified(True)
         self._update_labels()
         self.progress_changed.emit()
         self.state_changed.emit()
@@ -1237,7 +1190,7 @@ class FileDiffView(QWidget):
             self.saved_panes.add(pane)
         if pane == 1 and self.num_panes == 3:
             self.saved_unresolved = self.unresolved_count()
-        ed.document().setModified(False)
+        ed.set_modified(False)
         self._update_labels()
         self.check_external_changes()
         self.state_changed.emit()
@@ -1276,8 +1229,8 @@ class FileDiffView(QWidget):
     # -- find, go to line, line numbers -------------------------------------
 
     def open_find(self, replace: bool = False) -> None:
-        sel = self.editors[self.focus_pane].textCursor().selectedText()
-        initial = sel if sel and PARAGRAPH_SEP not in sel and len(sel) < 100 else ""
+        sel = self.editors[self.focus_pane].selected_text()
+        initial = sel if sel and "\n" not in sel and len(sel) < 100 else ""
         self.findbar.set_replace_enabled(not self.editors[self.focus_pane].isReadOnly())
         self.findbar.open_bar(initial, replace=replace)
 
@@ -1361,17 +1314,14 @@ class FileDiffView(QWidget):
     def goto_line(self, pane: int, line: int) -> None:
         """Move the cursor to 1-based ``line`` of ``pane`` and show it."""
         ed = self.editors[pane]
-        count = ed.document().blockCount()
-        block = ed.document().findBlockByNumber(min(max(line, 1), count) - 1)
-        cur = ed.textCursor()
-        cur.setPosition(block.position())
-        ed.setTextCursor(cur)
-        ed.centerCursor()
+        line = min(max(line, 1), ed.line_count()) - 1
+        ed.place_cursor(line)
+        ed.center_on_line(line)
         ed.setFocus()
 
     def ask_goto_line(self) -> None:
         pane = self.focus_pane
-        count = self.editors[pane].document().blockCount()
+        count = self.editors[pane].line_count()
         line, ok = QInputDialog.getInt(
             self, "Go to line", "Line number:", self.cursor_line(pane) + 1, 1, count
         )

@@ -539,7 +539,7 @@ class CompareWindow(QMainWindow):
         return view
 
     def _open_big(self, paths: list[str | None], origin: DirView | None):
-        """Large files: read, compare and fill the panes in the background, with a
+        """Large files: read and compare in the background, with a
         progress page in the tab meanwhile (see ``bigopen``)."""
         need, free = bigopen.estimated_memory(paths), bigopen.available_memory()
         if free is not None and need > free:
@@ -565,9 +565,9 @@ class CompareWindow(QMainWindow):
             if index < 0:
                 return
             previous = self.tabs.currentWidget()
-            view = FileDiffView(
-                [], paths=paths, infos=parts["infos"], model=parts["model"], documents=parts["documents"]
-            )
+            texts = parts.pop("texts")
+            view = FileDiffView(texts, paths=paths, infos=parts["infos"], model=parts["model"])
+            del texts  # the panes hold their own copy now
             if origin is not None:
                 self._origins[view] = (origin, list(paths))
             self.tabs.removeTab(index)

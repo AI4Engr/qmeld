@@ -164,8 +164,6 @@ class EditorPrefs:
     #: Zero means the font's default size.
     font_size: int = 0
     tab_width: int = 8
-    #: Ease mouse wheel scrolling instead of jumping.
-    smooth_scroll: bool = True
 
 
 def load_editor_prefs(s: QSettings | None = None) -> EditorPrefs:
@@ -175,7 +173,6 @@ def load_editor_prefs(s: QSettings | None = None) -> EditorPrefs:
         s.value("editor/font_family", d.font_family, type=str),
         s.value("editor/font_size", d.font_size, type=int),
         max(1, min(32, s.value("editor/tab_width", d.tab_width, type=int))),
-        s.value("editor/smooth_scroll", d.smooth_scroll, type=bool),
     )
 
 
@@ -184,4 +181,3 @@ def save_editor_prefs(p: EditorPrefs, s: QSettings | None = None) -> None:
     s.setValue("editor/font_family", p.font_family)
     s.setValue("editor/font_size", p.font_size)
     s.setValue("editor/tab_width", p.tab_width)
-    s.setValue("editor/smooth_scroll", p.smooth_scroll)

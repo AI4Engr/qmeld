@@ -136,7 +136,7 @@ def test_each_arrow_is_one_undo_step(qtbot):
     view.replace_chunk(0, 1, chunk)
     assert ed.text() == "a\nx\ny\nz\nc\n"
     ed.undo()
-    assert ed.text() == "a\nb\nc\n" and not ed.document().isUndoAvailable()
+    assert ed.text() == "a\nb\nc\n" and not ed.canUndo()
     ed.redo()
     assert ed.text() == "a\nx\ny\nz\nc\n"
 
@@ -204,7 +204,7 @@ def test_exit_1_when_nothing_was_saved(mergetool):
 
 def test_exit_0_when_the_resolved_result_was_saved(mergetool):
     def resolve(win, view):
-        view.editors[1].setPlainText("a\nL\nc\n")
+        view.editors[1].set_text("a\nL\nc\n")
         view.flush()
         assert view.save(1)
 
@@ -218,7 +218,7 @@ def test_exit_1_when_the_unsaved_edit_is_discarded_and_nothing_was_saved(mergeto
     from PySide6.QtWidgets import QMessageBox
 
     def edit(win, view):
-        view.editors[1].setPlainText("a\nL\nc\n")
+        view.editors[1].set_text("a\nL\nc\n")
         monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.StandardButton.Discard)
 
     code, merged, _ = mergetool(*CONFLICT, act=edit)
@@ -244,7 +244,7 @@ def test_unresolved_result_is_judged_by_what_was_saved(mergetool, monkeypatch):
 
     def act(win, view):
         assert view.save(1)  # base text kept: conflict still open
-        view.editors[1].setPlainText("a\nL\nc\n")
+        view.editors[1].set_text("a\nL\nc\n")
         view.flush()
         assert view.unresolved_count() == 0  # the editor looks settled
         monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or QMessageBox.StandardButton.Discard)

@@ -1,6 +1,5 @@
 """Find and Replace: the editor's replace functions and the find bar's second row."""
 import pytest
-from PySide6.QtGui import QTextCursor
 
 from qmeld.editor import DiffEditor
 from qmeld.filediff import FileDiffView
@@ -10,7 +9,7 @@ from qmeld.filediff import FileDiffView
 def editor(qtbot):
     ed = DiffEditor()
     qtbot.addWidget(ed)
-    ed.setPlainText("Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta")
+    ed.set_text("Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta")
     return ed
 
 
@@ -28,38 +27,38 @@ def shown(qtbot, texts, **kw):
 
 def test_replace_all_is_case_insensitive_by_default(editor):
     assert editor.replace_all("alpha", "X") == 3
-    assert editor.toPlainText() == "X beta\nbeta X\nXbet gamma\nBeta"
+    assert editor.text() == "X beta\nbeta X\nXbet gamma\nBeta"
 
 
 def test_replace_all_match_case_and_whole_word(editor):
     assert editor.replace_all("Alpha", "X", match_case=True) == 1
     assert editor.replace_all("beta", "B", whole_word=True) == 3  # Beta counts: case is ignored
-    assert editor.toPlainText() == "X B\nB ALPHA\nalphabet gamma\nB"
+    assert editor.text() == "X B\nB ALPHA\nalphabet gamma\nB"
 
 
 def test_replace_all_is_one_undo_step(editor):
-    before = editor.toPlainText()
+    before = editor.text()
     editor.replace_all("a", "-")
-    assert editor.toPlainText() != before
+    assert editor.text() != before
     editor.undo()
-    assert editor.toPlainText() == before
+    assert editor.text() == before
 
 
 def test_replace_all_with_regex_groups(editor):
     n = editor.replace_all(r"(\w+) (\w+)", r"\2 \1", regex=True)
     assert n == 3
-    assert editor.toPlainText().splitlines()[0] == "beta Alpha"
-    assert editor.toPlainText().splitlines()[1] == "ALPHA beta"
+    assert editor.text().splitlines()[0] == "beta Alpha"
+    assert editor.text().splitlines()[1] == "ALPHA beta"
 
 
 def test_replacement_is_literal_without_regex(editor):
     editor.replace_all("beta", r"\1 $1", match_case=True)
-    assert editor.toPlainText().splitlines()[0] == r"Alpha \1 $1"
+    assert editor.text().splitlines()[0] == r"Alpha \1 $1"
 
 
 def test_empty_matches_are_skipped(editor):
     assert editor.replace_all("z*", "-", regex=True) == 0
-    assert editor.toPlainText() == "Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta"
+    assert editor.text() == "Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta"
 
 
 def test_invalid_regex_raises(editor):
@@ -76,21 +75,18 @@ def test_nothing_is_replaced_in_a_read_only_editor(editor):
 def test_non_ascii_text(qtbot):
     ed = DiffEditor()
     qtbot.addWidget(ed)
-    ed.setPlainText("𝄞 café\n中文 café")
+    ed.set_text("𝄞 café\n中文 café")
     assert ed.replace_all("café", "tea") == 2
-    assert ed.toPlainText() == "𝄞 tea\n中文 tea"
+    assert ed.text() == "𝄞 tea\n中文 tea"
 
 
 def test_replace_selection_only_when_the_selection_is_a_match(editor):
     editor.find_text("beta")
     assert editor.replace_selection("beta", "X")
-    assert editor.toPlainText().startswith("Alpha X\n")
-    cur = editor.textCursor()
-    cur.setPosition(0)
-    cur.setPosition(3, QTextCursor.MoveMode.KeepAnchor)  # "Alp": not a match for "beta"
-    editor.setTextCursor(cur)
+    assert editor.text().startswith("Alpha X\n")
+    editor.setSel(0, 3)  # "Alp": not a match for "beta"
     assert editor.replace_selection("beta", "X") is False
-    assert editor.toPlainText().startswith("Alpha X\n")
+    assert editor.text().startswith("Alpha X\n")
 
 
 # -- the view -----------------------------------------------------------------

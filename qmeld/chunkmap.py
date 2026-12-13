@@ -69,7 +69,7 @@ class ChunkMap(QWidget):
         screen. A file shorter than the window then keeps its marks level with
         its lines, as a scroll bar's thumb does, instead of being stretched."""
         ed = self._editor()
-        return max(1.0, ed.document().blockCount(), ed.visible_lines())
+        return max(1.0, ed.line_count(), ed.visible_lines())
 
     def _scale(self) -> float:
         return self.height() / self._lines()
@@ -119,7 +119,7 @@ class ChunkMap(QWidget):
 
     def _ensure_marks(self) -> QPixmap:
         ed = self._editor()
-        key = (self.size(), self.devicePixelRatioF(), ed.document().blockCount(), round(self._lines(), 2), theme.generation)
+        key = (self.size(), self.devicePixelRatioF(), ed.line_count(), round(self._lines(), 2), theme.generation)
         if self._pixmap is None or self._pixmap_key != key:
             self._pixmap, self._pixmap_key = self._render_chunks(), key
         return self._pixmap
@@ -136,7 +136,7 @@ class ChunkMap(QWidget):
         painter = QPainter(self)
         painter.drawPixmap(0, 0, pix)
         scale = self._scale()
-        total = ed.document().blockCount()
+        total = ed.line_count()
 
         mark = self._current_mark()
         if mark is not None:

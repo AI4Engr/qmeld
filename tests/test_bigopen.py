@@ -27,7 +27,6 @@ def files(tmp_path, n=5000, changed=(10, 4000)):
 @pytest.fixture
 def small_limit(monkeypatch):
     monkeypatch.setattr(bigopen, "BIG_BYTES", 1000)
-    monkeypatch.setattr(bigopen, "SLICE_LINES", 700)  # several turns of the event loop
 
 
 def test_small_files_still_open_at_once(qtbot, tmp_path):
@@ -55,8 +54,6 @@ def test_big_files_open_in_the_background_and_match_a_direct_open(qtbot, tmp_pat
 
 
 def test_the_view_edits_and_saves_like_any_other(qtbot, tmp_path, small_limit):
-    from PySide6.QtGui import QTextCursor
-
     paths = files(tmp_path)
     win = CompareWindow()
     qtbot.addWidget(win)
@@ -64,9 +61,7 @@ def test_the_view_edits_and_saves_like_any_other(qtbot, tmp_path, small_limit):
     with qtbot.waitSignal(win.big_load_finished, timeout=20000) as blocker:
         pass
     view = blocker.args[0]
-    cur = QTextCursor(view.editors[1].document())
-    cur.setPosition(view.editors[1].line_pos(10))
-    cur.insertText("X")
+    view.editors[1].insertText(view.editors[1].line_pos(10), "X")
     assert view.is_modified(1)
     view.flush()
     assert view.model.lines[1][10].startswith("X")

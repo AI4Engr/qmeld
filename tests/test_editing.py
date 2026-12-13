@@ -1,15 +1,14 @@
 import random
 
 import pytest
-from PySide6.QtGui import QTextCursor
 
-from qmeld.filediff import FileDiffView, block_lines
+from qmeld.filediff import FileDiffView
 from test_incremental import assert_valid
 
 
 def assert_in_step(view: FileDiffView):
     for i, ed in enumerate(view.editors):
-        assert view.model.lines[i] == block_lines(ed), f"pane {i} out of step"
+        assert view.model.lines[i] == ed.lines(), f"pane {i} out of step"
     assert_valid(view.model)
 
 
@@ -26,24 +25,20 @@ def test_random_qt_edits_keep_model_in_step(qtbot, panes):
     for _ in range(400):
         pane = rng.randrange(panes)
         ed = view.editors[pane]
-        doc = ed.document()
-        cur = QTextCursor(doc)
         op = rng.choice(["insert", "insert", "delete", "undo", "redo", "replace"])
-        n = doc.characterCount() - 1
+        n = ed.length()
         if op == "undo":
-            doc.undo()
+            ed.undo()
         elif op == "redo":
-            doc.redo()
+            ed.redo()
         else:
-            a = rng.randrange(n + 1)
-            b = min(n, a + rng.randrange(0, 12))
-            cur.setPosition(a)
+            # positions are bytes; stay on character boundaries
+            a = ed.positionRelative(0, rng.randrange(ed.countCharacters(0, n) + 1))
+            b = ed.positionRelative(a, rng.randrange(0, 12))
             if op in ("delete", "replace"):
-                cur.setPosition(b, QTextCursor.MoveMode.KeepAnchor)
-                if op == "delete":
-                    cur.removeSelectedText()
+                ed.delete_range(a, b)
             if op in ("insert", "replace"):
-                cur.insertText(random_text(rng))
+                ed.insert_at(a, random_text(rng))
         assert_in_step(view)
     assert view.resync_count == 0
 

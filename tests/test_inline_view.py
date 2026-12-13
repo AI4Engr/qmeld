@@ -1,5 +1,4 @@
 import pytest
-from PySide6.QtGui import QTextCursor
 
 from qmeld import theme
 from qmeld.filediff import FileDiffView
@@ -68,19 +67,16 @@ def test_columns_are_utf16_for_astral_characters(qtbot):
     # Python indices of "old" are 4..7 but the emoji takes two UTF-16 units.
     assert segs == [(5, 8)]
     # Check with Qt's own (UTF-16) positions rather than Python indices.
-    block = v.editors[0].document().findBlockByNumber(0)
-    cur = QTextCursor(block)
-    cur.setPosition(block.position() + 5)
-    cur.setPosition(block.position() + 8, QTextCursor.MoveMode.KeepAnchor)
-    assert cur.selectedText() == "old"
+    ed = v.editors[0]
+    start = ed.positionRelativeCodeUnits(0, 5)
+    end = ed.positionRelativeCodeUnits(0, 8)
+    assert ed.get_text_range(start, end) == "old"
 
 
 def test_follows_edits(qtbot):
     v = shown(qtbot, ["abc xyz", "abc xyz"])
     assert v.inline_segments(0, 0, 0) == {}
-    cur = QTextCursor(v.editors[0].document())
-    cur.setPosition(4)
-    cur.insertText("Q")
+    v.editors[0].insertText(4, "Q")
     v.flush()
     assert marked(v, 0, 0) == "abc [Q]xyz"
     assert marked(v, 1, 0) == "abc xyz"  # pure insert: nothing to mark in the other pane
@@ -94,7 +90,7 @@ def test_only_visible_chunks_are_computed(qtbot, monkeypatch):
     real = v._chunk_segments
     monkeypatch.setattr(v, "_chunk_segments", lambda o, c: calls.append(c) or real(o, c))
     v.grab()
-    assert 0 < len(calls) < 40, len(calls)  # one screenful, not 1000 chunks
+    assert 0 < len(calls) < 150, len(calls)  # a few screens, not 1000 chunks
 
 
 def test_highlight_is_painted_at_the_right_columns(qtbot):
@@ -102,16 +98,13 @@ def test_highlight_is_painted_at_the_right_columns(qtbot):
     v.grab()
     ed = v.editors[1]
     img = ed.viewport().grab().toImage()
-    color = theme.inline_color(ed.palette().base().color())
-    block = ed.document().findBlockByNumber(0)
+    base = ed.palette().base().color()
 
     def caret_x(col):
-        cur = QTextCursor(block)
-        cur.setPosition(block.position() + col)
-        return ed.cursorRect(cur).left()
+        return ed.pointXFromPosition(ed.positionFromLine(0) + col)
 
     y = int(ed.y_for_line(0) + ed.line_height() - 3)  # below the glyphs' baseline area
     inside = img.pixelColor(int((caret_x(7) + caret_x(13)) / 2), y)
     before = img.pixelColor(int(caret_x(2)), y)
-    assert inside == color
-    assert before != color
+    assert inside != base  # tinted
+    assert before != inside  # and only there

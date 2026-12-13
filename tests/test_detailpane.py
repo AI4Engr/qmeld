@@ -98,11 +98,7 @@ def test_edits_refresh_it(qtbot):
     v.set_detail_pane(True)
     put_cursor_on(v, 0, 2)
     assert v.detail.boxes[0].toPlainText() == "x"
-    from PySide6.QtGui import QTextCursor
-
-    cur = QTextCursor(v.editors[0].document())
-    cur.setPosition(v.editors[0].document().findBlockByNumber(1).position() + 1)
-    cur.insertText("yz")
+    v.editors[0].insertText(v.editors[0].positionFromLine(1) + 1, "yz")
     v.flush()
     assert v.detail.boxes[0].toPlainText() == "xyz"
 

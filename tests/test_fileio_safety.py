@@ -6,6 +6,7 @@ import pytest
 from qmeld import fileio
 from qmeld.filediff import FileDiffView
 from qmeld.fileio import FileInfo, changed_on_disk, decode, encode, load_file, looks_binary, save_file
+from helpers import append_line
 
 
 @pytest.mark.parametrize(
@@ -77,7 +78,7 @@ def make_view(tmp_path, qtbot, **kw):
 
 def test_save_keeps_crlf_and_clears_modified(qtbot, tmp_path):
     v, a, _b = make_view(tmp_path, qtbot)
-    v.editors[0].appendPlainText("three")
+    append_line(v.editors[0], "three")
     assert v.save(0)
     assert a.read_bytes() == b"one\r\ntwo\r\n\r\nthree" or a.read_bytes().startswith(b"one\r\ntwo\r\n")
     assert b"\n" not in a.read_bytes().replace(b"\r\n", b"")
@@ -86,7 +87,7 @@ def test_save_keeps_crlf_and_clears_modified(qtbot, tmp_path):
 
 def test_saving_over_a_file_changed_elsewhere_asks_first(qtbot, tmp_path, monkeypatch):
     v, a, _b = make_view(tmp_path, qtbot)
-    v.editors[0].appendPlainText("mine")
+    append_line(v.editors[0], "mine")
     a.write_bytes(b"someone else wrote this\r\n")
     os.utime(a, ns=(v.infos[0].mtime_ns + 9_000_000_000,) * 2)
     asked = []
@@ -103,7 +104,7 @@ def test_saving_over_a_file_changed_elsewhere_asks_first(qtbot, tmp_path, monkey
 def test_unencodable_text_is_reported_not_written(qtbot, tmp_path, monkeypatch):
     v, a, _b = make_view(tmp_path, qtbot)
     v.infos[0].encoding = "latin-1"
-    v.editors[0].appendPlainText("日本語")
+    append_line(v.editors[0], "日本語")
     errors = []
     monkeypatch.setattr(v, "report_error", lambda title, text: errors.append((title, text)))
     before = a.read_bytes()
@@ -114,7 +115,7 @@ def test_unencodable_text_is_reported_not_written(qtbot, tmp_path, monkeypatch):
 
 def test_write_failure_is_reported(qtbot, tmp_path, monkeypatch):
     v, a, _b = make_view(tmp_path, qtbot)
-    v.editors[0].appendPlainText("x")
+    append_line(v.editors[0], "x")
     errors = []
     monkeypatch.setattr(v, "report_error", lambda title, text: errors.append(text))
 

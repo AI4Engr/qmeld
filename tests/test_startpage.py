@@ -120,7 +120,7 @@ def test_blank_comparison(qtbot):
     page.blank_button.click()
     view = win.tabs.widget(0)
     assert isinstance(view, FileDiffView) and view.paths == [None, None]
-    view.editors[0].setPlainText("typed\n")
+    view.editors[0].set_text("typed\n")
     view.flush()
     assert view.model.differ.diff_count() == 1
 

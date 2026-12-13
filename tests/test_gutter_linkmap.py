@@ -1,6 +1,5 @@
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QTextCursor
 
 from qmeld.filediff import FileDiffView
 from qmeld.gutter import ActionMode, classify_action
@@ -108,8 +107,7 @@ def test_click_outside_button_does_nothing(qtbot):
 def test_buttons_follow_the_text_after_an_edit(qtbot):
     v = two_way(qtbot)
     # Insert lines above the first chunk in the left pane.
-    cur = QTextCursor(v.editors[0].document())
-    cur.insertText("1\n2\n3\n")
+    v.editors[0].insertText(0, "1\n2\n3\n")
     v.flush()
     v.grab()
     rect, chunk = v.gutters[0]._buttons[0]
@@ -126,10 +124,10 @@ def test_current_chunk_follows_cursor(qtbot):
     ed = v.editors[0]
     ed.setFocus()
     qtbot.waitUntil(lambda: v.focus_pane == 0 and ed.hasFocus())
-    ed.setTextCursor(QTextCursor(ed.document().findBlockByNumber(1)))
+    ed.place_cursor(1)
     assert v.cursor_chunk == 0
     assert ed._current == v.model.pane_chunk(0, 0)
-    ed.setTextCursor(QTextCursor(ed.document().findBlockByNumber(0)))
+    ed.place_cursor(0)
     assert v.cursor_chunk is None
     assert ed._current is None
 
@@ -148,7 +146,7 @@ def test_linkmap_paints_at_any_scroll_without_error(qtbot, panes, scroll):
     base = numbered(300)
     texts = [changed, base] if panes == 2 else [changed, base, changed]
     v = shown(qtbot, texts, size=(1000, 360))
-    v.editors[0].verticalScrollBar().setValue(scroll)
+    v.editors[0].setFirstVisibleLine(scroll)
     for link in v.linkmaps:
         img = link.grab().toImage()
         assert not img.isNull()
@@ -168,9 +166,9 @@ def test_linkmap_draws_a_band_for_a_visible_chunk(qtbot):
 def test_chunkmap_click_scrolls_pane(qtbot):
     v = shown(qtbot, [numbered(500)] * 2, size=(800, 300))
     cmap = v.chunkmaps[0]
-    bar = v.editors[0].verticalScrollBar()
-    assert bar.value() == 0
+    ed = v.editors[0]
+    assert ed.firstVisibleLine() == 0
     qtbot.mouseClick(
         cmap, Qt.MouseButton.LeftButton, pos=QPoint(3, int(cmap.height() * 0.8))
     )
-    assert bar.value() > bar.maximum() // 2
+    assert ed.firstVisibleLine() > (ed.line_count() - ed.visible_lines()) // 2
