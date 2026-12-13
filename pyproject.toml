@@ -5,11 +5,31 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qmeld"
 version = "0.0.1"
-description = "Meld, ported to Qt (PySide6)"
+description = "Meld's diff and merge engine with a Qt (PySide6) interface"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]
-dependencies = ["PySide6>=6.6", "pygments>=2.14"]
+authors = [{ name = "AI4Engr" }]
+keywords = ["diff", "merge", "meld", "git", "mergetool", "difftool", "qt", "pyside6"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Version Control",
+    "Topic :: Text Processing",
+]
+dependencies = ["PySide6>=6.6,<7", "pygments>=2.14"]
+
+[project.urls]
+Homepage = "https://github.com/AI4Engr/qmeld"
+Issues = "https://github.com/AI4Engr/qmeld/issues"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-qt"]
