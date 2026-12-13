@@ -7,6 +7,10 @@ qmeld compares and merges files and folders with the comparison engine of
 PySide6 (Qt) interface in place of Meld's GTK one. It adds no diff algorithm
 of its own: the diffs, chunks and three-way merges come from Meld's code.
 
+It opens files about 8 times faster than Meld with the same diff results: a
+10 MB pair in 0.7 s against 6 s, 100 MB in 7 s against 56 s, 500 MB in 31 s against
+4 minutes (same machine, plain-text test files; see [Performance](#performance)).
+
 ![Three-way merge in qmeld](docs/images/three-way.png)
 
 *A three-way merge: local, the merge result (middle) and remote, with the
@@ -346,7 +350,7 @@ What the numbers say, and do not say:
 
 ### Very large files
 
-The same kind of pair, 100 MB, 500 MB and 1 GB (1.7, 8.2 and 16 million lines, a
+The same kind of pair, 100 MB and 500 MB(1.7 and 8.2 million lines, a
 change every 75 lines), once each, with `maint/bench_vs_meld_linux.py`. Meld ran on
 the system's Python 3.10, qmeld on 3.12 (its Scintilla binding needs 3.11 or later),
 in WSL2 with 15 GB of memory; a run was stopped when the program passed 11 GB.
