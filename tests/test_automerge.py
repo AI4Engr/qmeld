@@ -88,7 +88,7 @@ def test_cli_auto_merge_end_to_end(qtbot, tmp_path):
     qtbot.addWidget(view)
     assert "(??)c" in view.editors[1].text()
     assert cli.exit_code(view) == 1  # nothing saved yet
-    view.editors[1].setPlainText("a\nb\nresolved\nd\ne\n")
+    view.editors[1].set_text("a\nb\nresolved\nd\ne\n")
     assert view.save(1)
     assert out.read_text() == "a\nb\nresolved\nd\ne\n"
     assert cli.exit_code(view) == 0

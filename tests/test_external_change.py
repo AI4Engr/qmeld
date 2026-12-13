@@ -2,7 +2,6 @@
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextCursor
 
 from qmeld.filediff import FileDiffView
 from qmeld.fileio import load_file
@@ -23,9 +22,8 @@ def open_view(qtbot, tmp_path, a=b"one\n", b=b"two\n"):
 
 def type_into(v, pane, text):
     """A real edit (setPlainText would reset the modified flag)."""
-    cur = QTextCursor(v.editors[pane].document())
-    cur.movePosition(QTextCursor.MoveOperation.End)
-    cur.insertText(text)
+    ed = v.editors[pane]
+    ed.insertText(ed.length(), text)
     assert v.is_modified(pane)
 
 

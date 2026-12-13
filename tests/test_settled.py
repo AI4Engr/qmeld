@@ -2,6 +2,7 @@
 import pytest
 
 from qmeld.filediff import FileDiffView
+from helpers import replace_line
 
 
 def numbered(n, change=None, tag="X"):
@@ -64,11 +65,7 @@ def test_settled_chunks_reach_the_editors_linkmaps_and_map(merge):
 
 def test_a_hand_edit_settles_a_change(merge):
     ed = merge.editors[1]
-    block = ed.document().findBlockByNumber(30)  # right's change, in the result
-    cur = ed.textCursor()
-    cur.setPosition(block.position())
-    cur.movePosition(cur.MoveOperation.EndOfBlock, cur.MoveMode.KeepAnchor)
-    cur.insertText("typed by hand")
+    replace_line(ed, 30, "typed by hand")  # right's change, in the result
     merge.flush()
     assert len(merge.settled_changes()) == 1
 
@@ -78,7 +75,7 @@ def test_an_open_conflict_is_never_faded(qtbot):
     qtbot.addWidget(v)
     assert v.unresolved_changes() == {0}
     assert v.settled_changes() == set()
-    v.editors[1].setPlainText("a\nL\nc\n")  # settle it by hand
+    v.editors[1].set_text("a\nL\nc\n")  # settle it by hand
     v.flush()
     assert v.unresolved_changes() == set()
     assert v.settled_changes() == {0}
@@ -87,7 +84,7 @@ def test_an_open_conflict_is_never_faded(qtbot):
 def test_two_way_comparisons_never_fade(qtbot):
     v = FileDiffView(["a\nX\nc\n", "a\nb\nc\n"])
     qtbot.addWidget(v)
-    v.editors[1].setPlainText("a\nX\nc\n")
+    v.editors[1].set_text("a\nX\nc\n")
     v.flush()
     assert v.settled_changes() == set()
 

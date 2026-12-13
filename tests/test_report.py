@@ -287,15 +287,12 @@ def test_export_from_the_window(qtbot, tmp_path):
 
 
 def test_export_includes_unsaved_edits(qtbot, tmp_path):
-    from PySide6.QtGui import QTextCursor
-
     from qmeld.filediff import FileDiffView
 
     view = FileDiffView(["a\nb\n", "a\nb\n"])
     qtbot.addWidget(view)
-    cur = QTextCursor(view.editors[1].document())
-    cur.movePosition(QTextCursor.MoveOperation.End)
-    cur.insertText("added\n")
+    ed = view.editors[1]
+    ed.insertText(ed.length(), "added\n")
     assert "added" in view.report_html()
 
 

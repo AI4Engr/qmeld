@@ -303,7 +303,7 @@ def test_conflict_opens_three_panes_and_can_be_resolved(qtbot, repo, monkeypatch
     assert win.tabs.tabText(1) == "mod.txt (local, merge, remote)"
     assert [fv.editors[i].isReadOnly() for i in range(3)] == [True, False, True]
     assert fv.paths[1] == os.path.join(repo, "mod.txt")  # saves into the working file
-    fv.editors[1].setPlainText("resolved\n")
+    fv.editors[1].set_text("resolved\n")
     fv.save(1)
     assert open(os.path.join(repo, "mod.txt")).read() == "resolved\n"
     asked = []
@@ -385,7 +385,7 @@ def test_saving_after_the_vc_tab_was_closed_is_harmless(qtbot, repo):
     fv = win.view
     win.close_tab(0)
     qtbot.wait(50)
-    fv.editors[0].insertPlainText("x")
+    fv.editors[0].addText("x")
     assert fv.save(0)
 
 
@@ -395,7 +395,7 @@ def test_quitting_resolves_a_merged_conflict_before_exiting(qtbot, repo, monkeyp
     v.select_node(rows(v)["mod.txt"])
     v.compare_selection()
     fv = win.view
-    fv.editors[1].setPlainText("resolved\n")
+    fv.editors[1].set_text("resolved\n")
     fv.save(1)
     monkeypatch.setattr(CompareWindow, "_ask_resolved", lambda self, name: True)
     win.close()

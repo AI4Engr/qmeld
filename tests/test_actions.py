@@ -1,5 +1,3 @@
-from PySide6.QtGui import QTextCursor
-
 from qmeld.fileio import FileInfo, decode, encode
 from qmeld.filediff import FileDiffView
 
@@ -12,8 +10,7 @@ def make(qtbot, texts, **kw):
 
 def put_cursor(view, pane, line):
     ed = view.editors[pane]
-    cur = QTextCursor(ed.document().findBlockByNumber(line))
-    ed.setTextCursor(cur)
+    ed.place_cursor(line)
     view.focus_pane = pane
 
 
@@ -117,8 +114,7 @@ def test_save_roundtrip_keeps_encoding_and_eol(qtbot, tmp_path):
     path.write_bytes(raw)
     v = make(qtbot, [text, "a\nb\n"], paths=[str(path), None], infos=[info, FileInfo()])
     assert not v.is_modified()
-    cur = QTextCursor(v.editors[0].document())
-    cur.insertText("new\n")
+    v.editors[0].insertText(0, "new\n")
     assert v.modified_panes() == [0]
     assert v.save(0)
     assert path.read_bytes() == encode("new\na\nb\n", info)

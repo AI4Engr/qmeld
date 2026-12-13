@@ -28,10 +28,8 @@ def test_scroll_sync_follows_inserted_lines(qtbot):
     v.resize(600, 400)
     v.show()
     qtbot.waitExposed(v)
-    lbar = v.editors[0].verticalScrollBar()
-    rbar = v.editors[1].verticalScrollBar()
-    lbar.setValue(100)
-    assert 108 <= rbar.value() <= 111
+    v.editors[0].setFirstVisibleLine(100)
+    assert 108 <= v.editors[1].firstVisibleLine() <= 111
 
 
 def test_three_pane_middle_shows_all_changes(qtbot):

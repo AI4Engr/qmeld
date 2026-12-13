@@ -1,6 +1,5 @@
 import pytest
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QTextCursor
 
 from qmeld import theme
 from qmeld.editor import DiffEditor
@@ -18,14 +17,14 @@ def shown(qtbot, texts, size=(1000, 360), **kw):
 
 
 def selected(ed):
-    return ed.textCursor().selectedText()
+    return ed.selected_text()
 
 
 @pytest.fixture
 def editor(qtbot):
     ed = DiffEditor()
     qtbot.addWidget(ed)
-    ed.setPlainText("Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta")
+    ed.set_text("Alpha beta\nbeta ALPHA\nalphabet gamma\nBeta")
     return ed
 
 
@@ -37,7 +36,7 @@ def test_find_is_case_insensitive_by_default_and_moves_forward(editor):
     for _ in range(4):
         found, wrapped = editor.find_text("alpha")
         assert found
-        hits.append((editor.textCursor().blockNumber(), selected(editor), wrapped))
+        hits.append((editor.cursor_line(), selected(editor), wrapped))
     assert hits == [
         (0, "Alpha", False),
         (1, "ALPHA", False),
@@ -54,21 +53,21 @@ def test_find_reports_wrapping(editor):
 
 
 def test_find_backward(editor):
-    editor.moveCursor(QTextCursor.MoveOperation.End)
+    editor.set_cursor(editor.length())
     assert editor.find_text("beta", forward=False) == (True, False)
-    assert (editor.textCursor().blockNumber(), selected(editor)) == (3, "Beta")
+    assert (editor.cursor_line(), selected(editor)) == (3, "Beta")
     editor.find_text("beta", forward=False)
-    assert editor.textCursor().blockNumber() == 1  # skips "alphabet"
+    assert editor.cursor_line() == 1  # skips "alphabet"
 
 
 def test_match_case_and_whole_word(editor):
     assert editor.find_text("beta", match_case=True) == (True, False)
-    assert editor.textCursor().blockNumber() == 0
-    editor.moveCursor(QTextCursor.MoveOperation.Start)
+    assert editor.cursor_line() == 0
+    editor.set_cursor(0)
     lines = []
     for _ in range(3):
         editor.find_text("alpha", whole_word=True)
-        lines.append(editor.textCursor().blockNumber())
+        lines.append(editor.cursor_line())
     # Lines 0 and 1, never the "alphabet" on line 2, then wrapped to 0.
     assert lines == [0, 1, 0]
 
@@ -84,7 +83,7 @@ def test_regex_whole_word(editor):
     lines = []
     for _ in range(3):
         editor.find_text("alpha", regex=True, whole_word=True)
-        lines.append(editor.textCursor().blockNumber())
+        lines.append(editor.cursor_line())
     assert lines == [0, 1, 0]  # "alphabet" on line 2 is skipped
 
 
@@ -97,7 +96,7 @@ def test_incremental_search_keeps_current_match(editor):
     editor.find_text("beta")
     editor.find_text("beta")  # now on line 1
     editor.find_text("bet", from_selection_start=True)
-    assert editor.textCursor().blockNumber() == 1  # did not jump ahead
+    assert editor.cursor_line() == 1  # did not jump ahead
 
 
 # -- find bar in the view ---------------------------------------------------
@@ -109,9 +108,9 @@ def test_find_bar_searches_the_focused_pane(qtbot):
     v.open_find()
     assert v.findbar.isVisible()
     qtbot.keyClicks(v.findbar.entry, "two")
-    assert v.editors[1].textCursor().blockNumber() == 1
+    assert v.editors[1].cursor_line() == 1
     assert selected(v.editors[1]) == "TWO"
-    assert not v.editors[0].textCursor().hasSelection()
+    assert not v.editors[0].has_selection()
     assert v.findbar.status.text() == ""
 
 
@@ -133,10 +132,7 @@ def test_find_prefills_from_selection_and_escape_closes(qtbot):
     v = shown(qtbot, ["hello world", "hello world"])
     ed = v.editors[0]
     ed.setFocus()
-    cur = ed.textCursor()
-    cur.setPosition(6)
-    cur.setPosition(11, QTextCursor.MoveMode.KeepAnchor)
-    ed.setTextCursor(cur)
+    ed.setSel(6, 11)
     v.open_find()
     assert v.findbar.pattern() == "world"
     qtbot.keyClick(v.findbar.entry, Qt.Key.Key_Escape)
@@ -169,20 +165,19 @@ def test_line_numbers_hidden_by_default_and_reserve_space_when_shown(qtbot):
     v = shown(qtbot, ["a\nb\nc", "a\nb\nc"])
     ed = v.editors[0]
     assert not ed.line_numbers_shown()
-    assert ed.viewportMargins().left() == 0
-    x0 = ed.viewport().x()
+    assert ed.line_number_width() == 0
     v.set_line_numbers(True)
-    assert ed.viewportMargins().left() == ed.line_number_width() > 0
-    assert ed.viewport().x() == x0 + ed.line_number_width()
+    assert ed.line_number_width() > 0
     v.set_line_numbers(False)
-    assert ed.viewport().x() == x0
+    assert ed.line_number_width() == 0
 
 
 def test_line_number_width_grows_with_digits(qtbot):
     v = shown(qtbot, ["\n".join(["x"] * 5), "\n".join(["x"] * 5)])
     ed = v.editors[0]
+    ed.set_line_numbers(True)
     small = ed.line_number_width()
-    ed.setPlainText("\n".join(["x"] * 12345))
+    ed.set_text("\n".join(["x"] * 12345))
     assert ed.line_number_width() > small
 
 
@@ -201,12 +196,12 @@ def test_line_numbers_are_painted(qtbot):
     v.set_line_numbers(True)
     ed = v.editors[0]
     ed.show()
-    img = ed._numbers.grab().toImage()
+    img = ed.viewport().grab().toImage()
     base = ed.palette().window().color()
     # Some pixel in the strip differs from the plain background: digits drawn.
     assert any(
         img.pixelColor(x, y) != base
-        for x in range(img.width())
+        for x in range(ed.line_number_width())
         for y in range(0, 3 * int(ed.line_height()))
     )
 
@@ -226,7 +221,7 @@ def test_ctrl_s_saves_through_the_action(qtbot, tmp_path):
     v = shown(qtbot, ["one\n", "two\n"], paths=[str(f), None])
     v.editors[0].setFocus()
     qtbot.waitUntil(lambda: v.editors[0].hasFocus())
-    v.editors[0].insertPlainText("new ")
+    v.editors[0].addText("new ")
     qtbot.keyClick(v.editors[0], Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
     assert f.read_text() == "new one\n"
 

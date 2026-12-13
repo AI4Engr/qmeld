@@ -101,10 +101,10 @@ def test_view_applies_and_reports_options(qtbot):
 def test_editing_in_a_view_follows_the_options(qtbot):
     v = FileDiffView(["a\nb\n", "a\nb\n"], options=CompareOptions(ignore_case=True))
     qtbot.addWidget(v)
-    v.editors[1].setPlainText("a\nB\n")
+    v.editors[1].set_text("a\nB\n")
     v.flush()
     assert v.model.differ.diff_count() == 0
-    v.editors[1].setPlainText("a\nc\n")
+    v.editors[1].set_text("a\nc\n")
     v.flush()
     assert v.model.differ.diff_count() == 1
 

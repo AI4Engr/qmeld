@@ -4,6 +4,7 @@ from PySide6.QtCore import QPoint, Qt
 
 from qmeld.chunkmap import MIN_MARK
 from qmeld.filediff import FileDiffView
+from helpers import replace_line
 
 
 def numbered(n, change=()):
@@ -36,7 +37,7 @@ def test_every_change_of_a_5000_line_file_has_a_visible_mark(big):
         assert m.bottom - m.top >= MIN_MARK  # one line is far below one pixel here
     tops = [m.top for m in cmap.marks]
     assert tops == sorted(tops)
-    assert cmap.marks[0].top == pytest.approx(100 * cmap.height() / big.editors[0].document().blockCount())
+    assert cmap.marks[0].top == pytest.approx(100 * cmap.height() / big.editors[0].line_count())
 
 
 def test_clicking_a_mark_goes_to_that_change(big):
@@ -44,7 +45,7 @@ def test_clicking_a_mark_goes_to_that_change(big):
     cmap._ensure_marks()
     mark = cmap.marks[2]
     qtbot_click(cmap, int((mark.top + mark.bottom) / 2))
-    assert ed.textCursor().blockNumber() == 2500
+    assert ed.cursor_line() == 2500
     assert big.cursor_chunk == 2
     first, last = ed.line_for_y(0), ed.line_for_y(ed.viewport().height())
     assert first <= 2500 <= last  # and it is on screen
@@ -73,7 +74,7 @@ def test_clicking_between_marks_scrolls_instead(big):
     before = big.cursor_chunk
     qtbot_click(cmap, y)
     assert big.cursor_chunk == before
-    assert ed.verticalScrollBar().value() > 0
+    assert ed.firstVisibleLine() > 0
 
 
 def test_current_change_is_known_to_the_map(big):
@@ -83,10 +84,10 @@ def test_current_change_is_known_to_the_map(big):
     assert cmap._current_mark().index == 3
 
 
-def test_overlay_follows_pixel_scrolling_fractionally(big):
+def test_overlay_follows_scrolling(big):
     ed = big.editors[0]
-    ed.scroll_to_pixel(ed.line_height() * 1000 + 7)
-    assert ed.line_position() == pytest.approx(1000 + 7 / ed.line_height(), abs=0.05)
+    ed.scroll_to_pixel(ed.line_height() * 1000)
+    assert ed.line_position() == 1000
     img = big.chunkmaps[0].grab().toImage()
     assert not img.isNull()
 
@@ -109,7 +110,7 @@ def test_map_is_not_rebuilt_while_scrolling_or_moving_the_cursor(big, monkeypatc
 def test_map_tracks_edits(big):
     cmap = big.chunkmaps[0]
     ed = big.editors[0]
-    ed.setPlainText(numbered(5000, CHANGES + [3000]))
+    ed.set_text(numbered(5000, CHANGES + [3000]))
     big.flush()
     assert len(cmap.chunks) == len(CHANGES) + 1
     cmap._ensure_marks()
@@ -147,11 +148,7 @@ def test_open_conflicts_are_marked_and_settled_ones_are_not(qtbot):
     assert all(m.chunk.tag == "conflict" for m in mid.marks)
     # settle the first conflict by hand
     ed = v.editors[1]
-    block = ed.document().findBlockByNumber(50)
-    cur = ed.textCursor()
-    cur.setPosition(block.position())
-    cur.movePosition(cur.MoveOperation.EndOfBlock, cur.MoveMode.KeepAnchor)
-    cur.insertText("CH 50")
+    replace_line(ed, 50, "CH 50")
     v.flush()
     mid._ensure_marks()
     assert [m.open for m in mid.marks] == [False, True]
@@ -174,4 +171,4 @@ def test_marks_of_a_short_file_stay_level_with_its_lines(qtbot):
 
 def test_a_long_file_still_fills_the_strip(big):
     cmap = big.chunkmaps[0]
-    assert cmap._lines() == big.editors[0].document().blockCount()
+    assert cmap._lines() == big.editors[0].line_count()

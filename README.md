@@ -59,19 +59,20 @@ change summary in the toolbar.*
   unified (or context) diff from the left side to the right (edits included; binary
   files are named and left out). `git apply` and `patch` take it
 - Large files (together over 32 MB) open in the background: the tab shows what is
-  being read, filled and compared, with a Cancel button, and the window stays
-  usable meanwhile. Before it starts qmeld compares the memory the files will need
-  (about 15 times their size) with what is free and asks if it will not fit. Measured
-  with two 500 MB files of 10 million lines: ready after about 90 s using 13 GB,
-  with one pause of about 13 s at the end; scrolling and jumping between changes
-  are instant afterwards
+  being read and compared, with a Cancel button, and the window stays usable
+  meanwhile. Before it starts qmeld compares the memory the files will need (about
+  8 times their size) with what is free and asks if it will not fit. Measured with
+  two 650 MB files of 10 million lines (140,000 changes): ready after about 30 s using
+  8 GB (the comparison itself takes most of that), then scrolling is instant and a
+  jump to a far-away change takes about a second
 - Detail pane (View > Show Detail Pane): the change under the cursor in full, one
   pane above the next, long lines wrapped inside the strip, character-level
   differences coloured
 - Ignore white space (trailing, changes in amount, all), case and blank lines
 - Syntax highlighting (Pygments, chosen by file name), line numbers, visible
   white space
-- Pixel-based scrolling with optional easing
+- The text panes are Scintilla editors: millions of lines open at once and scroll
+  without lag
 
 ### Folder comparison
 - Two-way and three-way
@@ -127,13 +128,13 @@ change summary in the toolbar.*
   on a monitor that is gone falls back to the main screen
 - The interface font (menus, toolbar, lists) and its size can be chosen in
   Preferences > Appearance, separately from the editor font
-- Preferences for editor font, tab width, colour scheme, easing and the
+- Preferences for editor font, tab width, colour scheme and the
   folder comparison filters
 
 ## Installation
 
-Requires Python 3.10 or later; PySide6 and Pygments are installed as
-dependencies. Until the first release is published, install it from a checkout of
+Requires Python 3.11 or later; PySide6 (6.12), the Scintilla text widget
+(`pyside6-scintilla`) and Pygments are installed as dependencies. Until the first release is published, install it from a checkout of
 the repository. A tagged release (see `maint/RELEASING.md`) builds the PyPI
 package (`pip install qmeld`) and a Windows portable zip that needs no Python.
 
@@ -288,7 +289,7 @@ any Pygments style name. A file that cannot be used is named in the Preferences.
 ## Preferences
 
 File > Preferences (Ctrl+,) sets the editor font and size, tab width, the
-colour scheme (system, light, dark), mouse wheel easing and the folder
+colour scheme (system, light, dark) and the folder
 comparison filters. The View menu holds line numbers, visible white space,
 syntax highlighting, the toolbar and the ignore options. All of these are
 remembered, in `qmeld/qmeld.ini` under the user's configuration directory
@@ -301,7 +302,7 @@ Opening the same two files, a change every 75 lines (and, for the last rows, eve
 when the process had been idle for 1.5 s.
 
 Measured on Linux (Ubuntu 22.04 in WSL2, a virtual X display), both programs on the
-same machine and the same Python 3.10: Meld 3.20.4 from apt, qmeld with PySide6 6.12.
+same machine and the same Python 3.10 (before the text panes were switched to Scintilla): Meld 3.20.4 from apt, qmeld with PySide6 6.12.
 
 | Lines | Tool | Window shown | Done | CPU time | Peak memory |
 | ---: | --- | ---: | ---: | ---: | ---: |

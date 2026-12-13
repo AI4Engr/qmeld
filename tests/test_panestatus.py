@@ -4,6 +4,7 @@ from qmeld.fileio import FileInfo
 from qmeld.filediff import FileDiffView
 from qmeld.panestatus import encoding_name
 from qmeld.window import CompareWindow
+from helpers import append_line
 
 
 def make(tmp_path, qtbot):
@@ -31,9 +32,7 @@ def test_each_pane_shows_encoding_and_language(qtbot, tmp_path):
 def test_cursor_position_is_per_pane(qtbot, tmp_path):
     v = make(tmp_path, qtbot)
     ed = v.editors[0]
-    cur = ed.textCursor()
-    cur.setPosition(ed.document().findBlockByNumber(1).position() + 3)
-    ed.setTextCursor(cur)
+    ed.place_cursor(1, 3)
     assert v.statuses[0].position.text() == "Ln 2, Col 4"
     assert v.statuses[1].position.text() == "Ln 1, Col 1"
 
@@ -82,7 +81,7 @@ def test_show_whitespace_toggles_every_pane_and_is_remembered(qtbot, tmp_path):
 def test_pane_header_save_button_follows_the_modified_flag(qtbot, tmp_path):
     v = make(tmp_path, qtbot)
     assert not v.headers[0].save_button.isEnabled()
-    v.editors[0].appendPlainText("more")
+    append_line(v.editors[0], "more")
     assert v.headers[0].save_button.isEnabled() and not v.headers[1].save_button.isEnabled()
     v.headers[0].save_button.click()
     assert "more" in (tmp_path / "one.py").read_text()

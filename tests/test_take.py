@@ -15,9 +15,7 @@ def view(qtbot, local, base, remote):
 
 def at(v, pane, line):
     ed = v.editors[pane]
-    cur = ed.textCursor()
-    cur.setPosition(ed.line_pos(line))
-    ed.setTextCursor(cur)
+    ed.place_cursor(line)
     v.focus_pane = pane
     v._update_cursor_chunk()
 
@@ -51,7 +49,7 @@ def test_one_undo_step_and_the_conflict_counts_as_resolved(qtbot):
     assert v.unresolved_count() == 0
     ed = v.editors[1]
     ed.undo()
-    assert ed.text() == CONFLICT[1] and not ed.document().isUndoAvailable()
+    assert ed.text() == CONFLICT[1] and not ed.canUndo()
     ed.redo()
     assert ed.text() == "a\nL\nR\nc\n"
 

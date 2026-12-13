@@ -1,6 +1,5 @@
 """Guessing a legacy encoding, switching it from the status strip, line endings."""
 import pytest
-from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QMessageBox
 
 from qmeld import fileio
@@ -100,7 +99,7 @@ def test_a_wrong_guess_is_shown_as_such_and_can_be_corrected(qtbot, tmp_path, we
     assert v.reload_with_encoding(0, "gb18030")  # the user knows better
     assert v.editors[0].text() != SAMPLES["big5"]
     assert "(guessed)" not in status.encoding.text() and "GB18030" in status.encoding.text()
-    assert not v.is_modified(0) and not v.editors[0].document().isUndoAvailable()
+    assert not v.is_modified(0) and not v.editors[0].canUndo()
     assert v.reload_with_encoding(0, "big5")
     assert v.editors[0].text() == SAMPLES["big5"]
 
@@ -117,8 +116,7 @@ def test_reading_as_an_encoding_that_does_not_fit_changes_nothing(qtbot, tmp_pat
 
 def test_reload_asks_before_throwing_away_edits(qtbot, tmp_path, western, monkeypatch):
     v, _ = open_view(qtbot, tmp_path, b"abc\n", b"abc\n")
-    v.editors[0].moveCursor(QTextCursor.MoveOperation.End)
-    v.editors[0].textCursor().insertText("typed\n")
+    v.editors[0].insertText(v.editors[0].length(), "typed\n")
     assert v.is_modified(0)
     monkeypatch.setattr(FileDiffView, "confirm_discard_edits", lambda self, pane: False)
     assert not v.reload_with_encoding(0, "utf-8")

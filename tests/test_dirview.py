@@ -251,7 +251,7 @@ def test_missing_side_is_empty_and_saving_creates_it(qtbot, tmp_path):
     assert fv.editors[1].text() == ""
     target = os.path.join(roots[1], "only_a.txt")
     assert not os.path.exists(target)
-    fv.editors[1].insertPlainText("a")
+    fv.editors[1].addText("a")
     fv.save(1)
     assert open(target).read() == "a"
 
@@ -608,7 +608,7 @@ def test_saving_after_the_folder_tab_was_closed_is_harmless(qtbot, tmp_path):
     fv = win.view
     win.close_tab(0)
     qtbot.wait(50)
-    fv.editors[0].insertPlainText("x")
+    fv.editors[0].addText("x")
     assert fv.save(0)  # used to raise: the folder view was already deleted
 
 

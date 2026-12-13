@@ -53,9 +53,9 @@ def test_font_and_tab_width_reach_the_editors(qtbot):
     v.apply_editor_prefs(prefs.EditorPrefs("", 18, 2))
     ed = v.editors[0]
     assert ed.font().pointSize() == 18
-    assert ed.tabStopDistance() == pytest.approx(ed.fontMetrics().horizontalAdvance(" ") * 2)
+    assert ed.tabWidth() == 2
     v.apply_editor_prefs(prefs.EditorPrefs("", 18, 8))
-    assert ed.tabStopDistance() == pytest.approx(ed.fontMetrics().horizontalAdvance(" ") * 8)
+    assert ed.tabWidth() == 8
 
 
 def test_geometry_follows_a_font_change(qtbot):

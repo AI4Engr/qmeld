@@ -204,9 +204,6 @@ class PreferencesDialog(QDialog):
         form.addRow("Editor &font:", self.font_box)
         form.addRow("&Size:", self.font_size)
         form.addRow("&Tab width:", self.tab_width)
-        self.smooth = QCheckBox("&Smooth mouse wheel scrolling")
-        self.smooth.setChecked(prefs.smooth_scroll)
-        form.addRow(self.smooth)
 
         look = QWidget()
         look_form = QFormLayout(look)
@@ -296,9 +293,7 @@ class PreferencesDialog(QDialog):
 
     def editor_prefs(self) -> EditorPrefs:
         family = "" if self.system_font.isChecked() else self.font_box.currentFont().family()
-        return EditorPrefs(
-            family, self.font_size.value(), self.tab_width.value(), self.smooth.isChecked()
-        )
+        return EditorPrefs(family, self.font_size.value(), self.tab_width.value())
 
     def accept(self) -> None:
         for index, table in ((2, self.name_filters), (3, self.text_filters)):
