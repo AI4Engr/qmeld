@@ -28,6 +28,7 @@ from qmeld.editor import default_font
 from qmeld.prefs import (
     EditorPrefs,
     available_themes,
+    system_ui_font,
     themes_dir,
     load_editor_prefs,
     load_filters,
@@ -215,6 +216,21 @@ class PreferencesDialog(QDialog):
         current = s.value("ui/color_scheme", "system", type=str)
         self.scheme.setCurrentIndex(max(0, self.scheme.findData(current)))
         look_form.addRow("&Color scheme:", self.scheme)
+        self.ui_system_font = QCheckBox("Use the system font")
+        ui_family = s.value("ui/font_family", "", type=str)
+        ui_size = s.value("ui/font_size", 0, type=int)
+        self.ui_system_font.setChecked(not ui_family and not ui_size)
+        self.ui_font_box = QFontComboBox()
+        system = system_ui_font()
+        self.ui_font_box.setCurrentFont(QFont(ui_family or system.family()))
+        self.ui_font_size = QSpinBox()
+        self.ui_font_size.setRange(6, 36)
+        self.ui_font_size.setValue(ui_size or system.pointSize() or 9)
+        self.ui_system_font.toggled.connect(self._update_ui_font_enabled)
+        self._update_ui_font_enabled()
+        look_form.addRow("Interface font:", self.ui_system_font)
+        look_form.addRow("&Font:", self.ui_font_box)
+        look_form.addRow("Si&ze:", self.ui_font_size)
         self.theme_box = QComboBox()
         self.themes = available_themes()
         for name in self.themes:
@@ -271,6 +287,10 @@ class PreferencesDialog(QDialog):
         self.scheme.setEnabled(theme.scheme is None)
         self.scheme.setToolTip("" if theme.scheme is None else "The theme sets this")
 
+    def _update_ui_font_enabled(self) -> None:
+        for w in (self.ui_font_box, self.ui_font_size):
+            w.setEnabled(not self.ui_system_font.isChecked())
+
     def _update_font_enabled(self) -> None:
         self.font_box.setEnabled(not self.system_font.isChecked())
 
@@ -298,6 +318,9 @@ class PreferencesDialog(QDialog):
         save_editor_prefs(self.editor_prefs(), s)
         s.setValue("ui/color_scheme", self.scheme.currentData())
         s.setValue("ui/theme", self.theme_box.currentData())
+        system = self.ui_system_font.isChecked()
+        s.setValue("ui/font_family", "" if system else self.ui_font_box.currentFont().family())
+        s.setValue("ui/font_size", 0 if system else self.ui_font_size.value())
         save_filters("name", self.name_filters.entries(), s)
         save_filters("text", self.text_filters.entries(), s)
         s.setValue("folders/filters_saved", True)

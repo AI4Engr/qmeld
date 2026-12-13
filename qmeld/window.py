@@ -19,7 +19,7 @@ from qmeld.startpage import StartPage, remember
 from qmeld.vcview import VcView
 from qmeld.vctree import DiffPlan
 from qmeld.fileio import FileInfo, load_file, looks_binary
-from qmeld.prefs import apply_color_scheme, load_editor_prefs, load_scan_options, settings
+from qmeld.prefs import apply_color_scheme, apply_ui_font, load_editor_prefs, load_scan_options, settings
 
 
 def load_for_compare(path: str | None) -> tuple[str, FileInfo | None]:
@@ -983,6 +983,7 @@ class CompareWindow(QMainWindow):
         """Pick up changed preferences in everything that is open."""
         self.editor_prefs = load_editor_prefs()
         apply_color_scheme()
+        apply_ui_font()
         for w in self._widgets():
             if isinstance(w, FileDiffView):
                 w.apply_editor_prefs(self.editor_prefs)

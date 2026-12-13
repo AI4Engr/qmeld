@@ -99,6 +99,8 @@ change summary in the toolbar.*
   (encoding, language, cursor position); light, dark or system colour scheme
 - The window's size, position and maximised state are remembered; a position
   on a monitor that is gone falls back to the main screen
+- The interface font (menus, toolbar, lists) and its size can be chosen in
+  Preferences > Appearance, separately from the editor font
 - Preferences for editor font, tab width, colour scheme, easing and the
   folder comparison filters
 

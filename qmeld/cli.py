@@ -196,9 +196,10 @@ def main(argv=None) -> int:
     from qmeld.window import CompareWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    from qmeld.prefs import apply_color_scheme
+    from qmeld.prefs import apply_color_scheme, apply_ui_font
 
     apply_color_scheme()
+    apply_ui_font()
     if args.session:
         win = CompareWindow()
         win.show()

@@ -11,6 +11,37 @@ from qmeld.dirtree import STATUS_FILTER_STATES, ScanOptions
 _FLAGS = ("ignore_case", "ignore_symlinks", "shallow_comparison", "ignore_blank_lines")
 
 
+_system_font = None
+
+
+def apply_ui_font() -> None:
+    """The font of menus, toolbars, lists and the rest of the interface: the one
+    chosen in the preferences, or the system's own (size 0 / no family)."""
+    from PySide6.QtGui import QFont, QGuiApplication
+    from PySide6.QtWidgets import QApplication
+
+    global _system_font
+    if _system_font is None:
+        _system_font = QFont(QGuiApplication.font())
+    s = settings()
+    family = s.value("ui/font_family", "", type=str)
+    size = s.value("ui/font_size", 0, type=int)
+    font = QFont(_system_font)
+    if family:
+        font.setFamily(family)
+    if size > 0:
+        font.setPointSize(size)
+    if font != QGuiApplication.font():
+        QApplication.setFont(font)  # (the widgets one: it also reaches windows already open)
+
+
+def system_ui_font():
+    """The interface font the system would use (what "default" means)."""
+    from PySide6.QtGui import QFont, QGuiApplication
+
+    return QFont(_system_font or QGuiApplication.font())
+
+
 def themes_dir() -> str:
     """Where the user's own themes (``*.json``) are looked for."""
     import os
